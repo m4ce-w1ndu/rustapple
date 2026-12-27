@@ -208,6 +208,14 @@ impl DiskController {
             self.latch & 0x7F
         }
     }
+
+    /// Returns the drive whose disk is turning, if any (REQ-DISK-003,
+    /// REQ-UI-005).
+    ///
+    /// The real drives show this with a red light.
+    pub fn active_drive(&self) -> Option<usize> {
+        self.is_spinning().then_some(self.selected)
+    }
 }
 
 #[cfg(test)]
@@ -274,5 +282,17 @@ mod tests {
         let mut card = card_with_disk();
         card.access(0xC0ED);
         assert_eq!(card.access(0xC0EE), 0x80);
+    }
+
+    /// Checks that the light follows the motor and the selected drive
+    /// (REQ-UI-005).
+    #[test]
+    fn active_drive_is_reported() {
+        let mut card = card_with_disk();
+        assert_eq!(card.active_drive(), None);
+        card.access(0xC0E9);
+        assert_eq!(card.active_drive(), Some(0));
+        card.access(0xC0EB);
+        assert_eq!(card.active_drive(), Some(1));
     }
 }
