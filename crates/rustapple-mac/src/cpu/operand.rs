@@ -96,7 +96,7 @@ impl Cpu {
                 let address = self.a[register];
                 // A long access to an odd address fails before the register is
                 // changed.
-                if size != Size::Long || address.is_multiple_of(2) {
+                if size != Size::Long || address.is_multiple_of(2) || self.is_extended() {
                     self.a[register] = address.wrapping_add(step);
                 }
                 Operand::Memory(address)
@@ -152,6 +152,9 @@ impl Cpu {
         } else {
             Size::Word.extend(index)
         };
+        if self.is_extended() {
+            return self.indexed_extended(bus, base, extension, index);
+        }
         let displacement = Size::Byte.extend(u32::from(extension));
         Ok(base.wrapping_add(index).wrapping_add(displacement))
     }

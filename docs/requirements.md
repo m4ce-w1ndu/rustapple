@@ -294,6 +294,12 @@ An image that holds only a file system, as other emulators use them, shall work 
 
 Status: implemented. System 6 starts from such an image, and System 6 and 7 use it next to other disks.
 
+### REQ-MAC-015: The 68030
+
+The processor of the later computers shall be emulated with its additional instructions, addressing modes, stack pointers and exception frames. An instruction whose access to memory fails shall be repeated when the handler returns.
+
+Status: implemented. Random instructions give the same results as in another implementation. Times are approximate, and the caches have no effect.
+
 ### REQ-UI-002: Sharp scaling
 
 The display shall be scaled with nearest-neighbour filtering. By default it shall fill the space available at the 4:3 proportions of a real monitor. The user shall be able to choose whole-number scaling instead, where every pixel of the framebuffer has exactly the same size.

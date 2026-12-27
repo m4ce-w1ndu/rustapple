@@ -39,32 +39,32 @@ impl Cpu {
             0xC => self.group_and(bus),
             0xD => self.group_add(bus, Operation::Add),
             0xE => self.group_shift(bus),
-            _ => Err(Exception::Refused(vector::LINE_F)),
+            _ => self.group_coprocessor(bus),
         }
     }
 
     /// Returns the addressing mode field of the instruction (REQ-MAC-001).
-    fn field(&self) -> u16 {
+    pub(super) fn field(&self) -> u16 {
         self.opcode & 0x3F
     }
 
     /// Returns the register in the lowest three bits (REQ-MAC-001).
-    fn low_register(&self) -> usize {
+    pub(super) fn low_register(&self) -> usize {
         usize::from(self.opcode & 7)
     }
 
     /// Returns the register in bits 9 to 11 (REQ-MAC-001).
-    fn high_register(&self) -> usize {
+    pub(super) fn high_register(&self) -> usize {
         usize::from(self.opcode >> 9 & 7)
     }
 
     /// Returns the size in bits 6 and 7 (REQ-MAC-001).
-    fn size(&self) -> Result<Size, Exception> {
+    pub(super) fn size(&self) -> Result<Size, Exception> {
         Size::from_bits(self.opcode >> 6).ok_or(Exception::Refused(vector::ILLEGAL))
     }
 
     /// Refuses an instruction that only the supervisor may use (REQ-MAC-002).
-    fn need_supervisor(&self) -> Result<(), Exception> {
+    pub(super) fn need_supervisor(&self) -> Result<(), Exception> {
         if self.has(flag::S) {
             Ok(())
         } else {
@@ -186,6 +186,14 @@ impl Cpu {
             let bit = self.d[self.high_register()];
             return self.change_bit(bus, bit);
         }
+        if self.is_extended() {
+            match (self.opcode >> 9 & 7, self.opcode >> 6 & 3) {
+                (0..=2, 3) => return self.compare_bounds(bus),
+                (5..=7, 3) => return self.compare_and_swap(bus),
+                (7, _) => return self.move_space(bus),
+                _ => {}
+            }
+        }
         let operation = match self.opcode >> 9 & 7 {
             0 => Operation::Or,
             1 => Operation::And,
@@ -208,12 +216,18 @@ impl Cpu {
         if field == 0x3C && is_logic && size != Size::Long {
             return self.change_status(bus, operation, size);
         }
-        self.check_mode(field, allow::DATA_ALTERABLE)?;
+        // The later chips can also compare something next to the program.
+        let allowed = if operation == Operation::Compare && self.is_extended() {
+            allow::DATA & 0x7FF
+        } else {
+            allow::DATA_ALTERABLE
+        };
+        self.check_mode(field, allowed)?;
         let value = match size {
             Size::Long => self.fetch_long(bus)?,
             size => u32::from(self.fetch(bus)?) & size.mask(),
         };
-        let operand = self.operand(bus, field, size, allow::DATA_ALTERABLE)?;
+        let operand = self.operand(bus, field, size, allowed)?;
         self.modify(bus, operation, operand, value, size)
     }
 
@@ -354,13 +368,24 @@ impl Cpu {
         let field = self.field();
         if self.opcode & 0x0100 != 0 {
             return match self.opcode >> 6 & 7 {
+                7 if self.is_extended() && self.opcode & 0x0E38 == 0x0800 => {
+                    // EXTB
+                    let register = self.low_register();
+                    self.d[register] = Size::Byte.extend(self.d[register]);
+                    self.set_logic_flags(self.d[register], Size::Long);
+                    Ok(())
+                }
                 7 => self.load_address(bus),
-                6 => self.check_bounds(bus),
+                6 => self.check_bounds(bus, Size::Word),
+                4 if self.is_extended() => self.check_bounds(bus, Size::Long),
                 _ => ILLEGAL,
             };
         }
         match self.opcode >> 6 & 0x3F {
             0x03 => {
+                if self.is_extended() {
+                    self.need_supervisor()?;
+                }
                 // The chip reads the place before it writes there.
                 let operand = self.operand(bus, field, Size::Word, allow::DATA_ALTERABLE)?;
                 self.load(bus, operand, Size::Word)?;
@@ -368,6 +393,10 @@ impl Cpu {
                     self.idle(2);
                 }
                 self.store(bus, operand, Size::Word, u32::from(self.sr))
+            }
+            0x0B if self.is_extended() => {
+                let operand = self.operand(bus, field, Size::Word, allow::DATA_ALTERABLE)?;
+                self.store(bus, operand, Size::Word, u32::from(self.sr & 0x1F))
             }
             0x13 | 0x1B => {
                 let is_status = self.opcode & 0x0200 != 0;
@@ -383,6 +412,7 @@ impl Cpu {
                 Ok(())
             }
             0x00..=0x02 | 0x08..=0x0A | 0x10..=0x12 | 0x18..=0x1A => self.change_one(bus),
+            0x20 if self.is_extended() && field >> 3 == 1 => self.link(bus, Size::Long),
             0x20 => self.negate_decimal(bus),
             0x21 if field >> 3 == 0 => {
                 let register = self.low_register();
@@ -409,10 +439,17 @@ impl Cpu {
                 self.store(bus, Operand::Data(register), to, value)
             }
             0x22 | 0x23 => self.store_registers(bus),
+            0x30 if self.is_extended() => self.multiply_long(bus),
+            0x31 if self.is_extended() => self.divide_long(bus),
             0x32 | 0x33 => self.load_registers(bus),
             0x28..=0x2A => {
                 let size = self.size()?;
-                let operand = self.operand(bus, field, size, allow::DATA_ALTERABLE)?;
+                let allowed = match size {
+                    _ if !self.is_extended() => allow::DATA_ALTERABLE,
+                    Size::Byte => allow::DATA,
+                    _ => allow::ANY,
+                };
+                let operand = self.operand(bus, field, size, allowed)?;
                 let value = self.load(bus, operand, size)?;
                 self.set_logic_flags(value, size);
                 Ok(())
@@ -463,16 +500,17 @@ impl Cpu {
 
     /// CHK: raises an exception if a register is outside of its bounds
     /// (REQ-MAC-001, REQ-MAC-002).
-    fn check_bounds(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
-        let operand = self.operand(bus, self.field(), Size::Word, allow::DATA)?;
-        let bound = self.load(bus, operand, Size::Word)? as i16;
-        let value = self.d[self.high_register()] as i16;
+    fn check_bounds(&mut self, bus: &mut impl Bus, size: Size) -> Result<(), Exception> {
+        let operand = self.operand(bus, self.field(), size, allow::DATA)?;
+        let bound = size.extend(self.load(bus, operand, size)?) as i32;
+        let value = size.extend(self.d[self.high_register()]) as i32;
         self.put(flag::Z, value == 0);
         self.put(flag::V | flag::C, false);
         self.put(flag::N, value < 0);
         // The chip looks at the sign of the difference first, and that is wrong
         // if the difference is too large for a word.
-        if value > bound || bound.wrapping_sub(value) < 0 {
+        let difference = size.extend(bound.wrapping_sub(value) as u32) as i32;
+        if value > bound || difference < 0 && !self.is_extended() {
             self.idle(4);
             return Err(Exception::Raised(vector::CHECK));
         }
@@ -487,7 +525,12 @@ impl Cpu {
     fn change_one(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
         let size = self.size()?;
         let operand = self.operand(bus, self.field(), size, allow::DATA_ALTERABLE)?;
-        let old = self.load(bus, operand, size)?;
+        // Only the 68000 reads a place before it clears it.
+        let old = if self.opcode >> 9 & 3 == 1 && self.is_extended() {
+            0
+        } else {
+            self.load(bus, operand, size)?
+        };
         let new = match self.opcode >> 9 & 3 {
             0 => self.chain(0, old, size, false),
             2 => self.subtract(0, old, size),
@@ -547,7 +590,11 @@ impl Cpu {
         let mut address = self.a[base];
         for register in (0..16).rev().filter(|register| list >> register & 1 != 0) {
             address = address.wrapping_sub(size.bytes());
-            self.write(bus, address, size, self.any_register(register))?;
+            let mut value = self.any_register(register);
+            if register == base + 8 && self.is_extended() {
+                value = value.wrapping_sub(size.bytes());
+            }
+            self.write(bus, address, size, value)?;
         }
         self.a[base] = address;
         Ok(())
@@ -570,8 +617,10 @@ impl Cpu {
             }
             address = address.wrapping_add(size.bytes());
         }
-        // The chip reads one word too many. If that is a device, it notices.
-        self.read(bus, address, Size::Word)?;
+        // The 68000 reads one word too many. If that is a device, it notices.
+        if !self.is_extended() {
+            self.read(bus, address, Size::Word)?;
+        }
         if field >> 3 == 3 {
             self.a[self.low_register()] = address;
         }
@@ -589,7 +638,7 @@ impl Cpu {
 
     /// Returns a register by its number in a list, where the address registers
     /// follow the data registers (REQ-MAC-001).
-    fn any_register(&self, number: usize) -> u32 {
+    pub(super) fn any_register(&self, number: usize) -> u32 {
         if number < 8 {
             self.d[number]
         } else {
@@ -605,16 +654,7 @@ impl Cpu {
             0x00..=0x0F => Err(Exception::Raised(
                 vector::TRAP + u32::from(self.opcode & 0x0F),
             )),
-            0x10..=0x17 => {
-                // LINK. For the stack pointer itself, the old value is saved.
-                let value = self.a[register];
-                self.a[7] = self.a[7].wrapping_sub(4);
-                self.write(bus, self.a[7], Size::Long, value)?;
-                self.a[register] = self.a[7];
-                let displacement = u32::from(self.fetch(bus)?);
-                self.a[7] = self.a[7].wrapping_add(Size::Word.extend(displacement));
-                Ok(())
-            }
+            0x10..=0x17 => self.link(bus, Size::Word),
             0x18..=0x1F => {
                 // UNLK
                 let frame = self.a[register];
@@ -651,6 +691,9 @@ impl Cpu {
             }
             0x33 => {
                 self.need_supervisor()?;
+                if self.is_extended() {
+                    return self.return_from_frame(bus);
+                }
                 self.return_with_status(bus, STATUS_BITS)
             }
             0x35 => {
@@ -658,11 +701,36 @@ impl Cpu {
                 self.idle(4);
                 self.jump(target)
             }
+            0x34 if self.is_extended() => {
+                // RTD
+                let displacement = u32::from(self.fetch(bus)?);
+                let target = self.pop(bus, Size::Long)?;
+                self.a[7] = self.a[7].wrapping_add(Size::Word.extend(displacement));
+                self.jump(target)
+            }
+            0x3A | 0x3B if self.is_extended() => self.move_control(bus),
             0x36 if self.has(flag::V) => Err(Exception::Raised(vector::OVERFLOW)),
             0x36 => Ok(()),
             0x37 => self.return_with_status(bus, 0x00FF),
             _ => ILLEGAL,
         }
+    }
+
+    /// LINK. For the stack pointer itself, the old value is saved
+    /// (REQ-MAC-001).
+    fn link(&mut self, bus: &mut impl Bus, size: Size) -> Result<(), Exception> {
+        let register = self.low_register();
+        let value = self.a[register];
+        self.a[7] = self.a[7].wrapping_sub(4);
+        self.write(bus, self.a[7], Size::Long, value)?;
+        self.a[register] = self.a[7];
+        let displacement = if size == Size::Long {
+            self.fetch_long(bus)?
+        } else {
+            Size::Word.extend(u32::from(self.fetch(bus)?))
+        };
+        self.a[7] = self.a[7].wrapping_add(displacement);
+        Ok(())
     }
 
     /// RTE and RTR, which take a part of the status register and the program
@@ -681,6 +749,8 @@ impl Cpu {
         let Some(size) = Size::from_bits(self.opcode >> 6) else {
             return if field >> 3 == 1 {
                 self.count_and_branch(bus)
+            } else if self.is_extended() && matches!(field, 0x3A..=0x3C) {
+                self.trap_by_condition(bus)
             } else {
                 self.set_by_condition(bus)
             };
@@ -717,7 +787,9 @@ impl Cpu {
     /// Scc (REQ-MAC-001).
     fn set_by_condition(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
         let operand = self.operand(bus, self.field(), Size::Byte, allow::DATA_ALTERABLE)?;
-        self.load(bus, operand, Size::Byte)?;
+        if !self.is_extended() {
+            self.load(bus, operand, Size::Byte)?;
+        }
         let is_met = self.is_met();
         if is_met && operand.is_internal() {
             self.idle(2);
@@ -749,11 +821,10 @@ impl Cpu {
     fn branch(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
         let base = self.pc;
         let short = Size::Byte.extend(u32::from(self.opcode));
-        let is_long = short == 0;
-        let displacement = if is_long {
-            Size::Word.extend(u32::from(self.fetch(bus)?))
-        } else {
-            short
+        let displacement = match short {
+            0 => Size::Word.extend(u32::from(self.fetch(bus)?)),
+            u32::MAX if self.is_extended() => self.fetch_long(bus)?,
+            _ => short,
         };
         let target = base.wrapping_add(displacement);
         let condition = self.opcode >> 8 & 0x0F;
@@ -773,7 +844,7 @@ impl Cpu {
     }
 
     /// Says whether the condition in bits 8 to 11 is met (REQ-MAC-001).
-    fn is_met(&self) -> bool {
+    pub(super) fn is_met(&self) -> bool {
         let is_less = self.has(flag::N) != self.has(flag::V);
         let condition = self.opcode >> 8 & 0x0F;
         let is_met = match condition >> 1 {
@@ -796,6 +867,9 @@ impl Cpu {
             3 => self.group_divide(bus, false),
             7 => self.group_divide(bus, true),
             4 if self.field() < 0x10 => self.chain_decimal(bus, false),
+            action @ (5 | 6) if self.field() < 0x10 && self.is_extended() => {
+                self.repack(bus, action == 5)
+            }
             0..=2 => self.accumulate(bus, Operation::Or, allow::DATA),
             _ => self.accumulate_to_memory(bus, Operation::Or, allow::MEMORY_ALTERABLE),
         }
@@ -935,6 +1009,9 @@ impl Cpu {
         let Some(size) = Size::from_bits(self.opcode >> 6) else {
             // In memory, a word moves by one place.
             if self.opcode & 0x0800 != 0 {
+                if self.is_extended() {
+                    return self.bit_field(bus);
+                }
                 return ILLEGAL;
             }
             let kind = Shift::from_bits(self.opcode >> 9);
