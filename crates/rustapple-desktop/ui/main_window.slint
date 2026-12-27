@@ -26,6 +26,11 @@ export component MainWindow inherits Window {
     in property <[string]> disks: ["", ""];
     in property <int> active-drive: -1;
 
+    // Sound and picture settings (REQ-UI-008, REQ-UI-011).
+    in property <bool> sound-on: true;
+    in property <bool> sound-available: true;
+    in property <string> monitor: "Colour";
+
     callback toggle-pause();
     callback reset();
     callback restart();
@@ -33,6 +38,8 @@ export component MainWindow inherits Window {
     callback load-disk(drive: int);
     callback eject-disk(drive: int);
     callback load-rom();
+    callback toggle-sound();
+    callback next-monitor();
     // Called with the text of the key and the state of its modifiers. Returns
     // whether the machine took the key (REQ-UI-006).
     callback key-pressed(text: string, control: bool, meta: bool) -> bool;
@@ -101,6 +108,22 @@ export component MainWindow inherits Window {
 
             // Pushes the view settings to the right.
             Rectangle { }
+
+            IconButton {
+                icon: root.sound-on ? @image-url("icons/sound-on.svg") : @image-url("icons/sound-off.svg");
+                description: "Sound";
+                checked: root.sound-on;
+                enabled: root.sound-available;
+                clicked => { root.toggle-sound(); }
+            }
+
+            IconButton {
+                icon: @image-url("icons/monitor.svg");
+                text: root.monitor;
+                description: "Monitor type";
+                min-width: 88px;
+                clicked => { root.next-monitor(); }
+            }
 
             IconButton {
                 icon: @image-url("icons/scale.svg");

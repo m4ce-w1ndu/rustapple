@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use rfd::AsyncFileDialog;
 use rustapple_core::machine::MachineConfig;
+use rustapple_core::video::Monitor;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
 use crate::audio::Sound;
@@ -169,6 +170,28 @@ impl Session {
         self.show_state(window);
     }
 
+    /// Handles the sound button (REQ-UI-008).
+    fn toggle_sound(&mut self, window: &MainWindow) {
+        let on = !window.get_sound_on();
+        self.audio.set_muted(!on);
+        window.set_sound_on(on);
+    }
+
+    /// Handles the monitor button (REQ-UI-011).
+    fn next_monitor(&mut self, window: &MainWindow) {
+        let name = match self.emulator.next_monitor(&mut self.display) {
+            Monitor::Colour => "Colour",
+            Monitor::White => "White",
+            Monitor::Green => "Green",
+            Monitor::Amber => "Amber",
+        };
+        window.set_monitor(name.into());
+        // A paused machine makes no frames, so show this one here.
+        if let Some(image) = self.display.take() {
+            window.set_frame(image);
+        }
+    }
+
     /// Passes a key press to the machine and says whether it was used
     /// (REQ-UI-006).
     ///
@@ -270,6 +293,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     session.borrow().show_state(&window);
     if let Some(error) = sound_error {
+        window.set_sound_on(false);
+        window.set_sound_available(false);
         window.set_message(slint::format!("No sound: {error}"));
     }
     // Files from the command line come last, so that they win over the folder.
@@ -281,6 +306,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
     window.on_restart(with_session(&window, &session, Session::restart));
+    window.on_toggle_sound(with_session(&window, &session, Session::toggle_sound));
+    window.on_next_monitor(with_session(&window, &session, Session::next_monitor));
     window.set_disks(ModelRc::from(session.borrow().disk_names.clone()));
     window.on_eject_disk({
         let window = window.as_weak();
