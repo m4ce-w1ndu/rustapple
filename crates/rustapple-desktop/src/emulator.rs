@@ -6,7 +6,7 @@ use rustapple_core::cpu::CpuError;
 use rustapple_core::diagnostic::diagnostic_rom;
 use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
 use rustapple_core::machine::{Machine, MachineConfig};
-use rustapple_core::rom::SystemRom;
+use rustapple_core::rom::{Model, SystemRom};
 
 use crate::media::Media;
 
@@ -135,6 +135,31 @@ impl Emulator {
                 "Disk II ROM loaded.".to_owned()
             }
         }
+    }
+
+    /// Takes the disk out of a drive (REQ-DISK-002, REQ-UI-004).
+    pub fn eject(&mut self, drive: usize) {
+        self.machine.bus.disk.drive_mut(drive).eject();
+    }
+
+    /// Returns the drive whose disk is turning, if the machine is running
+    /// (REQ-UI-005).
+    pub fn active_drive(&self) -> Option<usize> {
+        match self.state {
+            RunState::Running => self.machine.bus.disk.active_drive(),
+            _ => None,
+        }
+    }
+
+    /// Returns the model being emulated (REQ-CORE-005, REQ-UI-005).
+    pub fn model(&self) -> Model {
+        self.machine.model()
+    }
+
+    /// Returns the processor cycles executed since the machine was switched on
+    /// (REQ-CORE-002, REQ-UI-005).
+    pub fn cycles(&self) -> u64 {
+        self.machine.cycles()
     }
 }
 
@@ -279,5 +304,18 @@ mod tests {
         assert_eq!(emulator.machine.bus.disk.read_boot_rom(0), 7);
         emulator.load(Media::SystemRom(faulty_rom()), 0);
         assert_eq!(emulator.machine.cpu.pc, 0xD2D2);
+    }
+
+    /// Checks that ejecting empties only the chosen drive (REQ-UI-004).
+    #[test]
+    fn eject_empties_one_drive() {
+        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
+        for drive in 0..2 {
+            let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
+            emulator.load(Media::Disk(disk), drive);
+        }
+        emulator.eject(0);
+        assert!(emulator.machine.bus.disk.drive_mut(0).disk().is_none());
+        assert!(emulator.machine.bus.disk.drive_mut(1).disk().is_some());
     }
 }
