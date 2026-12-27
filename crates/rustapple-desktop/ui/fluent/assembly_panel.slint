@@ -1,0 +1,104 @@
+import { Button, ComboBox, LineEdit, TextEdit } from "std-widgets.slint";
+import { ToolsState } from "../state/tools.slint";
+import { SectionTitle } from "controls.slint";
+import { Listing } from "debugger_panel.slint";
+import { Theme } from "theme.slint";
+
+// The workspace for learning 6502 assembly: examples, an editor, the program
+// in memory and a reference (REQ-DEBUG-003, REQ-UI-018).
+export component AssemblyPanel inherits VerticalLayout {
+    // Asks for the keyboard to go back to the machine.
+    callback program-started();
+
+    spacing: 8px;
+
+    ComboBox {
+        model: ToolsState.lessons;
+        current-index <=> ToolsState.lesson;
+        selected => { ToolsState.open-lesson(self.current-index); }
+    }
+
+    Text {
+        text: ToolsState.lesson-note;
+        color: Theme.text-muted;
+        font-size: Theme.small-text-size;
+        wrap: word-wrap;
+    }
+
+    TextEdit {
+        text <=> ToolsState.source;
+        font-family: Theme.mono;
+        font-size: Theme.text-size;
+        wrap: no-wrap;
+        min-height: 170px;
+        vertical-stretch: 1;
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+
+        Button {
+            text: "Run";
+            primary: true;
+            clicked => {
+                if (ToolsState.assemble(0)) {
+                    root.program-started();
+                }
+            }
+        }
+
+        Button {
+            text: "Step through";
+            clicked => { ToolsState.assemble(1); }
+        }
+
+        Button {
+            text: "Load only";
+            clicked => { ToolsState.assemble(2); }
+        }
+
+        Button {
+            text: "Undo";
+            enabled: ToolsState.can-undo;
+            clicked => { ToolsState.undo-program(); }
+        }
+    }
+
+    Text {
+        text: ToolsState.assembly-message;
+        color: ToolsState.assembly-failed ? Theme.bad : Theme.text-muted;
+        font-size: Theme.small-text-size;
+        wrap: word-wrap;
+    }
+
+    SectionTitle { text: "Next instructions"; }
+
+    Listing { lines: 5; }
+
+    Text {
+        text: ToolsState.note;
+        color: Theme.text-muted;
+        font-size: Theme.small-text-size;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        look-up := LineEdit {
+            placeholder-text: "Look up";
+            width: 92px;
+        }
+
+        Text {
+            text: look-up.text == "" ? "Type the name of an instruction, such as LDA."
+                : ToolsState.look-up(look-up.text);
+            color: Theme.text-muted;
+            font-size: Theme.small-text-size;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            height: 34px;
+            horizontal-stretch: 1;
+        }
+    }
+}

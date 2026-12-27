@@ -3,8 +3,10 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use rustapple_core::assembler::assemble;
 use rustapple_core::cpu::Cpu;
-use rustapple_core::instructions::describe;
+use rustapple_core::instructions::{Description, describe};
+use rustapple_core::lessons::LESSONS;
 use rustapple_core::regions::{REGIONS, region};
 use slint::{Model, ModelRc, VecModel};
 
@@ -98,6 +100,7 @@ impl Tools {
                 breakpoint: row.has_breakpoint,
             }),
         );
+        state.set_can_undo(emulator.has_experiment());
         let stack = stack(machine, STACK_BYTES);
         let stack: Vec<_> = stack.iter().map(|byte| format!("{byte:02X}")).collect();
         state.set_stack(stack.join(" ").into());
@@ -192,6 +195,71 @@ pub fn show_choices(state: &ToolsState<'_>) {
         .iter()
         .map(|region| format!("{:04X}  {}", region.start, region.name));
     state.set_regions(strings(regions));
+    state.set_lessons(strings(LESSONS.iter().map(|lesson| lesson.title)));
+    open_lesson(state, 0);
+}
+
+/// Puts an example in the editor (REQ-UI-018).
+pub fn open_lesson(state: &ToolsState<'_>, index: usize) {
+    if let Some(lesson) = LESSONS.get(index) {
+        state.set_lesson_note(lesson.explanation.into());
+        state.set_source(lesson.source.into());
+        state.set_assembly_message(slint::SharedString::new());
+    }
+}
+
+/// What to do with a program once it is in memory (REQ-UI-018).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadMode {
+    /// Run it.
+    Run,
+    /// Stop at its first instruction.
+    Step,
+    /// Leave the machine alone.
+    LoadOnly,
+}
+
+/// Assembles a program and puts it into the machine (REQ-DEBUG-003,
+/// REQ-UI-018).
+///
+/// # Errors
+///
+/// Returns an explanation if the program has a mistake or does not fit. The
+/// machine has not changed then.
+pub fn load_source(
+    emulator: &mut Emulator,
+    source: &str,
+    mode: LoadMode,
+) -> Result<String, String> {
+    let program = assemble(emulator.machine().cpu.variant(), source)
+        .map_err(|error| format!("Line {}: {}.", error.line, error.message))?;
+    let start = program.start().ok_or("The program is empty.")?;
+    emulator
+        .load_program(&program)
+        .map_err(|address| format!("${address:04X} cannot be changed. It is ROM or a device."))?;
+    let place = match program.size() {
+        1 => format!("1 byte at ${start:04X}"),
+        size => format!("{size} bytes at ${start:04X}"),
+    };
+    Ok(match mode {
+        LoadMode::Run => {
+            emulator.call(start, true);
+            format!("Running {place}.")
+        }
+        LoadMode::Step => {
+            emulator.call(start, false);
+            format!("Loaded {place}. Press F11 to execute one instruction.")
+        }
+        LoadMode::LoadOnly => format!("Loaded {place}."),
+    })
+}
+
+/// Explains an instruction by its name (REQ-DEBUG-001, REQ-UI-018).
+pub fn look_up(mnemonic: &str) -> String {
+    match describe(mnemonic.trim()) {
+        Some(found) => explain_description(found),
+        None => "There is no such instruction.".to_owned(),
+    }
 }
 
 /// Place of the program counter among the registers.
@@ -226,17 +294,18 @@ fn flag_meaning(letter: char) -> &'static str {
 /// (REQ-DEBUG-001, REQ-UI-016).
 fn explain(row: &CodeRow) -> String {
     let mnemonic = row.text.get(..3).unwrap_or_default();
-    match describe(mnemonic) {
-        None => String::new(),
-        Some(found) if found.flags.is_empty() => {
-            format!("{}: {} No flags change.", found.mnemonic, found.summary)
-        }
-        Some(found) => {
-            let flags: Vec<_> = found.flags.chars().map(String::from).collect();
-            let flags = flags.join(", ");
-            format!("{}: {} Changes {flags}.", found.mnemonic, found.summary)
-        }
+    describe(mnemonic).map_or_else(String::new, explain_description)
+}
+
+/// Writes a description as one or two sentences (REQ-DEBUG-001, REQ-UI-016,
+/// REQ-UI-018).
+fn explain_description(found: &Description) -> String {
+    if found.flags.is_empty() {
+        return format!("{}: {} No flags change.", found.mnemonic, found.summary);
     }
+    let flags: Vec<_> = found.flags.chars().map(String::from).collect();
+    let flags = flags.join(", ");
+    format!("{}: {} Changes {flags}.", found.mnemonic, found.summary)
 }
 
 /// Makes a list equal to new rows and touches only what differs (REQ-UI-016).
@@ -264,6 +333,35 @@ mod tests {
     use crate::display::FrameImage;
     use rustapple_core::machine::MachineConfig;
     use rustapple_core::rom::Model as AppleModel;
+
+    /// Checks the three ways to load a program and the messages for mistakes
+    /// (REQ-UI-018).
+    #[test]
+    fn sources_are_loaded() {
+        let mut emulator =
+            Emulator::with_builtin_rom(MachineConfig::default(), AppleModel::AppleIIPlus);
+        let mut load = |source, mode| load_source(&mut emulator, source, mode);
+        let message = load(" nop", LoadMode::LoadOnly).unwrap();
+        assert_eq!(message, "Loaded 1 byte at $0300.");
+        assert!(
+            load(" nop\n rts", LoadMode::Step)
+                .unwrap()
+                .contains("2 bytes")
+        );
+        assert!(
+            load("\n lda", LoadMode::Run)
+                .unwrap_err()
+                .starts_with("Line 2")
+        );
+        assert!(load("", LoadMode::Run).is_err());
+        assert!(
+            load(" .org $FF00\n nop", LoadMode::Run)
+                .unwrap_err()
+                .contains("$FF00")
+        );
+        assert_eq!(emulator.state(), RunState::Paused);
+        assert_eq!(emulator.machine().cpu.pc, 0x0300);
+    }
 
     /// Checks that lists shrink, grow and change in place (REQ-UI-016).
     #[test]
@@ -303,6 +401,8 @@ mod tests {
     /// Checks the sentence for the next instruction (REQ-UI-016).
     #[test]
     fn instructions_are_explained() {
+        assert!(look_up(" lda ").starts_with("LDA: "));
+        assert!(look_up("XYZ").starts_with("There is no"));
         let row = |text: &str| CodeRow {
             address: 0,
             bytes: String::new(),

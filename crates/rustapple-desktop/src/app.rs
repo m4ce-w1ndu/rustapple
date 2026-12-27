@@ -26,7 +26,7 @@ use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
 use crate::profile::{Profile, ProfileStore};
 use crate::rom_folder::rom_folder;
-use crate::tools::{self, Tools};
+use crate::tools::{self, LoadMode, Tools};
 use crate::ui::{Drive, LauncherState, MachineState, MainWindow, ToolsState};
 
 /// How often to check whether a frame is due.
@@ -154,6 +154,30 @@ impl Session {
         }
         self.show_state(window);
         self.show_tools(window);
+    }
+
+    /// Assembles the program in the editor and loads it (REQ-UI-018).
+    ///
+    /// Returns whether it is in memory.
+    fn load_source(&mut self, window: &MainWindow, mode: LoadMode) -> bool {
+        let state = window.global::<ToolsState>();
+        let source = state.get_source();
+        let result = tools::load_source(&mut self.emulator, &source, mode);
+        let loaded = result.is_ok();
+        state.set_assembly_failed(!loaded);
+        state.set_assembly_message(result.unwrap_or_else(|mistake| mistake).into());
+        self.debug(window, |_, _| {});
+        loaded
+    }
+
+    /// Goes back to the state before the experiment (REQ-UI-018).
+    fn undo_program(&mut self, window: &MainWindow) {
+        self.debug(window, |emulator, video| {
+            emulator.undo_experiment(video);
+        });
+        let state = window.global::<ToolsState>();
+        state.set_assembly_failed(false);
+        state.set_assembly_message("The machine is as it was before your program.".into());
     }
 
     /// Brings the tools up to date without waiting for the next tick
@@ -527,7 +551,7 @@ fn with_address(
     }
 }
 
-/// Connects the developer tools (REQ-UI-016, REQ-UI-017).
+/// Connects the developer tools (REQ-UI-016, REQ-UI-017, REQ-UI-018).
 fn connect_tools(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     let state = window.global::<ToolsState>();
     tools::show_choices(&state);
@@ -541,6 +565,25 @@ fn connect_tools(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     state.on_step_out(with_session(window, session, |session, window| {
         session.debug(window, |emulator, _| emulator.step_out());
     }));
+    state.on_undo_program(with_session(window, session, Session::undo_program));
+    state.on_look_up(|mnemonic| tools::look_up(&mnemonic).into());
+    state.on_open_lesson(with_index(window, session, |_, window, index| {
+        tools::open_lesson(&window.global::<ToolsState>(), index);
+    }));
+    state.on_assemble({
+        let window = window.as_weak();
+        let session = Rc::clone(session);
+        move |mode| {
+            let mode = match mode {
+                0 => LoadMode::Run,
+                1 => LoadMode::Step,
+                _ => LoadMode::LoadOnly,
+            };
+            window
+                .upgrade()
+                .is_some_and(|window| session.borrow_mut().load_source(&window, mode))
+        }
+    });
     state.on_go_to_region(with_index(window, session, |session, window, index| {
         session.tools.go_to_region(index);
         session.show_tools(window);

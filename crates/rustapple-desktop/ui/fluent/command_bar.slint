@@ -99,6 +99,13 @@ export component CommandBar inherits Rectangle {
             checked: ToolsState.panel == 2;
             clicked => { ToolsState.panel = ToolsState.panel == 2 ? 0 : 2; }
         }
+
+        IconButton {
+            icon: @image-url("../icons/code.svg");
+            description: "6502 assembly (F8)";
+            checked: ToolsState.panel == 3;
+            clicked => { ToolsState.panel = ToolsState.panel == 3 ? 0 : 3; }
+        }
     }
 
     Rectangle {

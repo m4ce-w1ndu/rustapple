@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { MachineState } from "../state/machine.slint";
 import { ToolsState } from "../state/tools.slint";
 import { Segments } from "controls.slint";
+import { AssemblyPanel } from "assembly_panel.slint";
 import { DebuggerPanel } from "debugger_panel.slint";
 import { IconButton } from "icon_button.slint";
 import { MemoryPanel } from "memory_panel.slint";
@@ -78,6 +79,9 @@ component Processor inherits VerticalLayout {
 //
 // It slides in and makes the picture smaller, but never covers it.
 export component ToolsDrawer inherits Rectangle {
+    // Asks for the keyboard to go back to the machine.
+    callback program-started();
+
     // The panel stays in place while the drawer slides shut.
     property <int> shown: 1;
     property <int> panel: ToolsState.panel;
@@ -104,7 +108,7 @@ export component ToolsDrawer inherits Rectangle {
                 spacing: 6px;
 
                 Segments {
-                    choices: ["Debugger", "Memory"];
+                    choices: ["Debugger", "Memory", "Assembly"];
                     current: root.shown - 1;
                     selected(index) => { ToolsState.panel = index + 1; }
                 }
@@ -170,6 +174,9 @@ export component ToolsDrawer inherits Rectangle {
 
                 if root.shown == 1: DebuggerPanel { }
                 if root.shown == 2: MemoryPanel { }
+                if root.shown == 3: AssemblyPanel {
+                    program-started => { root.program-started(); }
+                }
             }
         }
 

@@ -164,6 +164,15 @@ export component MainWindow inherits Window {
                 activated => { ToolsState.panel = ToolsState.panel == 2 ? 0 : 2; }
             }
 
+            MenuItem {
+                title: "6502 Assembly";
+                shortcut: @keys(F8);
+                checkable: true;
+                checked: ToolsState.panel == 3;
+                enabled: !LauncherState.visible;
+                activated => { ToolsState.panel = ToolsState.panel == 3 ? 0 : 3; }
+            }
+
             MenuSeparator { }
 
             MenuItem {
@@ -245,7 +254,9 @@ export component MainWindow inherits Window {
                 clicked => { keys.focus(); }
             }
 
-            ToolsDrawer { }
+            ToolsDrawer {
+                program-started => { keys.focus(); }
+            }
         }
 
         StatusBar { }

@@ -1,5 +1,5 @@
 // What a window needs to know about the developer tools (REQ-UI-016,
-// REQ-UI-017, REQ-UI-019).
+// REQ-UI-017, REQ-UI-018, REQ-UI-019).
 
 // A register of the processor.
 export struct RegisterView {
@@ -40,8 +40,8 @@ export struct MemoryRow {
 }
 
 export global ToolsState {
-    // The open panel: 0 for none, 1 for the debugger and 2 for the
-    // memory explorer.
+    // The open panel: 0 for none, 1 for the debugger, 2 for the
+    // memory explorer and 3 for the assembly workspace.
     in-out property <int> panel;
 
     // An installed font in which all characters are equally wide.
@@ -64,6 +64,17 @@ export global ToolsState {
     in-out property <int> region;
     in property <string> region-purpose;
 
+    // The examples, the open one, and the program in the editor.
+    in property <[string]> lessons;
+    in-out property <int> lesson;
+    in property <string> lesson-note;
+    in-out property <string> source;
+    // The outcome of assembling.
+    in property <string> assembly-message;
+    in property <bool> assembly-failed;
+    // Whether there is a state from before the experiment.
+    in property <bool> can-undo;
+
     callback step-into();
     callback step-over();
     callback step-out();
@@ -75,4 +86,13 @@ export global ToolsState {
     callback go-to-address(address: string) -> bool;
     callback go-to-region(index: int);
     callback scroll-memory(rows: int);
+
+    callback open-lesson(index: int);
+    // Assembles the program and puts it into memory. Mode 0 also runs it, mode
+    // 1 stops at its first instruction, and mode 2 leaves the machine alone.
+    // Returns whether the program is in memory.
+    callback assemble(mode: int) -> bool;
+    callback undo-program();
+    // Explains an instruction by its name.
+    pure callback look-up(mnemonic: string) -> string;
 }
