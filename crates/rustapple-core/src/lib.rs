@@ -4,6 +4,10 @@
 //! read files, play sound or look at the clock (REQ-PLAT-001). A frontend
 //! supplies those services and drives the core one video frame at a time.
 
+// The workspace only denies unsafe code. The core never needs an exception
+// (REQ-MAINT-003).
+#![forbid(unsafe_code)]
+
 pub mod bus;
 pub mod cpu;
 pub mod diagnostic;

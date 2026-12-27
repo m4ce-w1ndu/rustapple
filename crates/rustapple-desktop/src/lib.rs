@@ -1,0 +1,6 @@
+//! The desktop frontend of RustApple II.
+//!
+//! The program itself is a thin wrapper around [`app::run`]. Keeping the rest
+//! in a library makes it easy to test (REQ-MAINT-002).
+
+pub mod app;

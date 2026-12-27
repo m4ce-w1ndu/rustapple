@@ -1,0 +1,30 @@
+[package]
+name = "rustapple-desktop"
+description = "Desktop frontend for the RustApple II emulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustapple-core = { path = "../rustapple-core" }
+
+# The default features also select Slint's Qt backend when Qt is installed. The
+# winit backend behaves the same on Linux, Windows and macOS (REQ-PLAT-002).
+[dependencies.slint]
+version = "1.19"
+default-features = false
+features = [
+    "accessibility",
+    "backend-winit",
+    "compat-1-2",
+    "renderer-femtovg",
+    "renderer-software",
+    "std",
+]
+
+[build-dependencies]
+slint-build = "1.19"
+
+[lints]
+workspace = true

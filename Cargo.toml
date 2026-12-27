@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rustapple-core"]
+members = ["crates/rustapple-core", "crates/rustapple-desktop"]
 resolver = "3"
 
 [workspace.package]
@@ -9,7 +9,9 @@ rust-version = "1.95"
 publish = false
 
 # Doc comments and safe code are project requirements (REQ-MAINT-001 and
-# REQ-MAINT-003), so the compiler checks them for every crate.
+# REQ-MAINT-003), so the compiler checks them for every crate. Unsafe code is
+# denied and not forbidden because the code Slint generates needs an exception,
+# which rustapple-desktop grants to that one module.
 [workspace.lints.rust]
 missing_docs = "warn"
-unsafe_code = "forbid"
+unsafe_code = "deny"
