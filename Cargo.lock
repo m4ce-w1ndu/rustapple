@@ -3864,8 +3864,10 @@ dependencies = [
  "dirs",
  "rfd",
  "rustapple-core",
+ "serde",
  "slint",
  "slint-build",
+ "toml",
 ]
 
 [[package]]

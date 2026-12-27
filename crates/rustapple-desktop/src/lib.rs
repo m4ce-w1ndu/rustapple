@@ -11,4 +11,5 @@ pub mod keyboard;
 pub mod media;
 pub mod meter;
 pub mod pacer;
+pub mod profile;
 pub mod rom_folder;
