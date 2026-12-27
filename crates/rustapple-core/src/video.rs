@@ -1,5 +1,9 @@
 //! The framebuffer and the code that draws into it.
 
+use crate::display::DisplaySwitches;
+use crate::font::{CELL_HEIGHT, CELL_WIDTH, glyph_row};
+use crate::memory::Memory;
+
 /// Width of a frame in pixels (REQ-VIDEO-001).
 pub const FRAME_WIDTH: usize = 560;
 
@@ -100,6 +104,75 @@ pub fn draw_test_pattern(frame: &mut FrameBuffer, frame_number: u64) {
     }
 }
 
+/// Bytes of display memory shown on each line.
+const COLUMNS: usize = 40;
+
+/// Rows of text on the screen.
+const TEXT_ROWS: usize = 24;
+
+/// Position of black in the colour table.
+const BLACK: usize = 0;
+
+/// Position of white in the colour table.
+const WHITE: usize = 15;
+
+/// Frames between changes of flashing text, about a quarter of a second.
+const FLASH_FRAMES: u64 = 16;
+
+/// Draws the screen as the display switches select it (REQ-VIDEO-003).
+///
+/// `frame_number` controls the flashing characters.
+pub fn draw_screen(
+    frame: &mut FrameBuffer,
+    memory: &Memory,
+    switches: DisplaySwitches,
+    frame_number: u64,
+) {
+    let flash = frame_number / FLASH_FRAMES % 2 == 1;
+    for row in 0..TEXT_ROWS {
+        draw_text_row(frame, memory, switches.page2, row, flash);
+    }
+}
+
+/// Returns the address of a row of text or lo-res blocks (REQ-VIDEO-003).
+///
+/// The rows are not in order in memory. Each group of 128 bytes holds three
+/// rows that are eight apart on the screen, which made the video circuit
+/// simpler.
+fn text_row_address(page2: bool, row: usize) -> u16 {
+    let base = if page2 { 0x0800 } else { 0x0400 };
+    base + (row % 8 * 0x80 + row / 8 * COLUMNS) as u16
+}
+
+/// Draws one row of 40 characters (REQ-VIDEO-003).
+fn draw_text_row(frame: &mut FrameBuffer, memory: &Memory, page2: bool, row: usize, flash: bool) {
+    let address = text_row_address(page2, row);
+    for column in 0..COLUMNS {
+        let code = memory.read(address + column as u16);
+        let inverse = match code {
+            0x00..=0x3F => true,
+            0x40..=0x7F => flash,
+            0x80.. => false,
+        };
+        for line in 0..CELL_HEIGHT {
+            let bits = glyph_row(code, line);
+            for pixel in 0..CELL_WIDTH {
+                let lit = bits & (0x40 >> pixel) != 0;
+                let colour = if lit != inverse { WHITE } else { BLACK };
+                let x = column * CELL_WIDTH + pixel;
+                draw_wide_pixel(frame, x, row * CELL_HEIGHT + line, colour);
+            }
+        }
+    }
+}
+
+/// Draws one pixel of a 280 pixel mode, which is two frame pixels wide
+/// (REQ-VIDEO-001, REQ-VIDEO-003).
+fn draw_wide_pixel(frame: &mut FrameBuffer, x: usize, y: usize, colour: usize) {
+    frame.set_pixel(x * 2, y, LORES_COLOURS[colour]);
+    frame.set_pixel(x * 2 + 1, y, LORES_COLOURS[colour]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +201,42 @@ mod tests {
         let mut second = first.clone();
         draw_test_pattern(&mut second, 1);
         assert_ne!(first, second);
+    }
+
+    /// Returns the position in the colour table of a pixel of a 280 pixel mode
+    /// (REQ-MAINT-002).
+    fn colour_at(frame: &FrameBuffer, x: usize, y: usize) -> usize {
+        let start = (y * FRAME_WIDTH + x * 2) * BYTES_PER_PIXEL;
+        let pixel = &frame.as_bytes()[start..start + 3];
+        LORES_COLOURS
+            .iter()
+            .position(|colour| colour == pixel)
+            .unwrap()
+    }
+
+    /// Checks the interleaved row addresses (REQ-VIDEO-003).
+    #[test]
+    fn text_rows_are_interleaved() {
+        for (row, address) in [(0, 0x0400), (1, 0x0480), (8, 0x0428), (23, 0x07D0)] {
+            assert_eq!(text_row_address(false, row), address);
+        }
+        assert_eq!(text_row_address(true, 0), 0x0800);
+    }
+
+    /// Checks normal, inverse and flashing characters (REQ-VIDEO-003).
+    #[test]
+    fn text_attributes() {
+        let mut memory = Memory::new();
+        // A normal, an inverse and a flashing space.
+        memory.write(0x0400, 0xA0);
+        memory.write(0x0401, 0x20);
+        memory.write(0x0402, 0x60);
+        let mut frame = FrameBuffer::new();
+        for (number, flashing) in [(0, BLACK), (FLASH_FRAMES, WHITE)] {
+            draw_screen(&mut frame, &memory, DisplaySwitches::default(), number);
+            assert_eq!(colour_at(&frame, 0, 0), BLACK);
+            assert_eq!(colour_at(&frame, 7, 0), WHITE);
+            assert_eq!(colour_at(&frame, 14, 0), flashing);
+        }
     }
 }
