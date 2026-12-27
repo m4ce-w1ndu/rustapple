@@ -11,4 +11,5 @@
 pub mod clock;
 pub mod cpu;
 pub mod keyboard;
+pub mod mouse;
 pub mod via;
