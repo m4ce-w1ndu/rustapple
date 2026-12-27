@@ -3,6 +3,7 @@
 
 use crate::clock::Clock;
 use crate::cpu::Bus;
+use crate::iwm::Iwm;
 use crate::keyboard::{Event, Keyboard};
 use crate::mouse::Mouse;
 use crate::rom::{ROM_SIZE, Rom};
@@ -18,6 +19,7 @@ mod line_a {
     pub const VOLUME: u8 = 0x07;
     pub const MAIN_SOUND: u8 = 0x08;
     pub const OVERLAY: u8 = 0x10;
+    pub const UPPER_HEAD: u8 = 0x20;
     pub const MAIN_SCREEN: u8 = 0x40;
 }
 
@@ -68,6 +70,7 @@ enum Region {
     Rom,
     SerialRead,
     SerialWrite,
+    Floppy,
     Via,
     /// Nothing, or a device that does not exist yet.
     Empty,
@@ -88,6 +91,8 @@ pub struct SystemBus {
     pub mouse: Mouse,
     /// The serial controller.
     pub serial: Serial,
+    /// The floppy disk controller.
+    pub iwm: Iwm,
     /// Processor cycles that have not reached the interface adapter yet.
     cycles: u32,
 }
@@ -103,6 +108,7 @@ impl SystemBus {
             keyboard: Keyboard::default(),
             mouse: Mouse::default(),
             serial: Serial::default(),
+            iwm: Iwm::default(),
             cycles: 0,
         };
         bus.follow_ports();
@@ -115,6 +121,7 @@ impl SystemBus {
         self.via = Via::new();
         self.serial = Serial::default();
         self.keyboard = Keyboard::default();
+        self.iwm.reset();
         self.follow_ports();
     }
 
@@ -144,8 +151,10 @@ impl SystemBus {
         }
     }
 
-    /// Lets time pass for the devices (REQ-MAC-005, REQ-MAC-008).
+    /// Lets time pass for the devices (REQ-MAC-005, REQ-MAC-008,
+    /// REQ-MAC-012).
     pub fn advance(&mut self, cycles: u32) {
+        self.iwm.advance(cycles);
         self.cycles += cycles;
         let ticks = self.cycles / CYCLES_PER_TICK;
         if ticks == 0 {
@@ -203,6 +212,7 @@ impl SystemBus {
     /// (REQ-MAC-005, REQ-MAC-006, REQ-MAC-009).
     fn follow_ports(&mut self) {
         self.clock.follow(self.via.lines(PORT_B));
+        self.iwm.is_upper_head = self.via.lines(PORT_A) & line_a::UPPER_HEAD != 0;
         // The other lines are pulled up as long as nothing drives them.
         self.via.inputs[PORT_B] = 0xC6 | self.mouse.lines() | self.clock.data_line();
     }
@@ -222,6 +232,7 @@ impl SystemBus {
             0x6 | 0x7 if has_overlay => Region::Ram,
             0x8 | 0x9 => Region::SerialRead,
             0xA | 0xB => Region::SerialWrite,
+            0xD => Region::Floppy,
             0xE if address & 0x8_0000 != 0 => Region::Via,
             _ => Region::Empty,
         }
@@ -257,6 +268,7 @@ impl Bus for SystemBus {
                 let register = (address >> 9 & 0x0F) as u8;
                 self.via.read(register)
             }
+            Region::Floppy => self.iwm.read((address >> 9 & 0x0F) as u8),
             Region::SerialRead => match Self::serial_port(address) {
                 (_, true) => 0,
                 (channel, false) => self.serial.read_control(channel),
@@ -289,6 +301,7 @@ impl Bus for SystemBus {
                 Effect::ShiftWritten(command) => self.keyboard.command(command),
                 Effect::None => {}
             },
+            Region::Floppy => self.iwm.write((address >> 9 & 0x0F) as u8, value),
             Region::SerialWrite => {
                 if let (channel, false) = Self::serial_port(address) {
                     self.serial.write_control(channel, value);

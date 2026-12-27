@@ -68,6 +68,21 @@ impl Keyboard {
         self.keys.push_back(direction | (code << 1 | 1) & 0x7F);
     }
 
+    /// Returns the changes that have not been sent yet, as they were given to
+    /// [`Keyboard::change_key`] (REQ-MAC-008).
+    pub fn waiting(&self) -> impl Iterator<Item = (u8, bool)> {
+        let mut pad = 0;
+        self.keys.iter().filter_map(move |byte| {
+            if *byte == PAD_PREFIX {
+                pad = 0x40;
+                return None;
+            }
+            let code = byte >> 1 & 0x3F | pad;
+            pad = 0;
+            Some((code, byte & 0x80 == 0))
+        })
+    }
+
     /// Takes a command from the Macintosh (REQ-MAC-008).
     pub fn command(&mut self, command: u8) {
         self.task = Task::Receive(command);
@@ -142,5 +157,7 @@ mod tests {
         keyboard.change_key(0x46, true);
         keyboard.change_key(0x46, false);
         assert_eq!(keyboard.keys, [0x79, 0x0D, 0x79, 0x8D]);
+        let waiting: Vec<_> = keyboard.waiting().collect();
+        assert_eq!(waiting, [(0x46, true), (0x46, false)]);
     }
 }

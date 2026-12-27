@@ -11,6 +11,9 @@
 pub mod bus;
 pub mod clock;
 pub mod cpu;
+pub mod floppy;
+pub mod gcr;
+pub mod iwm;
 pub mod keyboard;
 pub mod machine;
 pub mod mouse;
