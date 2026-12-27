@@ -9,6 +9,7 @@ use std::time::Duration;
 use chrono::Local;
 use rustapple_core::host::AudioOutput;
 use rustapple_mac::bus::MemorySize;
+use rustapple_mac::clock::SETTINGS;
 use rustapple_mac::cpu::Activity;
 use rustapple_mac::floppy::Floppy;
 use rustapple_mac::keyboard::Keyboard;
@@ -16,6 +17,7 @@ use rustapple_mac::machine::{Machine, MachineConfig};
 use rustapple_mac::rom::{ROM_SIZE, Rom};
 use rustapple_mac::scsi::HardDisk;
 use rustapple_mac::video::{CYCLES_PER_LINE, CYCLES_PER_SECOND, LINES_PER_FRAME};
+use rustapple_mac::volume;
 use slint::platform::Key;
 
 use crate::disks::{DiskHost, DiskStatus, FLOPPY_DRIVES};
@@ -69,6 +71,10 @@ pub fn read_rom(path: &Path) -> Result<Rom, String> {
 /// the Macintosh Plus ends at 2 GB anyway.
 const MAX_DISK_SIZE: u64 = 1 << 31;
 
+/// The sizes of floppy disks.
+const FLOPPY_400: usize = 400 << 10;
+const FLOPPY_800: usize = 800 << 10;
+
 /// A disk for the Macintosh (REQ-MAC-012, REQ-MAC-013).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MacDisk {
@@ -78,7 +84,8 @@ pub enum MacDisk {
     HardDisk(HardDisk),
 }
 
-/// Reads the image of a floppy or hard disk (REQ-MAC-012, REQ-MAC-013).
+/// Reads the image of a floppy or hard disk (REQ-MAC-012, REQ-MAC-013,
+/// REQ-MAC-014).
 ///
 /// The names of such files say little, so the size and the contents decide.
 ///
@@ -95,15 +102,17 @@ pub fn read_disk(path: &Path) -> Result<MacDisk, String> {
     // A file that must not be changed behaves like a locked disk.
     let is_protected = metadata.permissions().readonly();
     let data = fs::read(path).map_err(unreadable)?;
-    if data.starts_with(b"ER") {
+    // Floppy disks have the same file system, so their size counts first.
+    let is_floppy = matches!(data.len(), FLOPPY_400 | FLOPPY_800);
+    if data.starts_with(b"ER") || !is_floppy && volume::is_volume(&data) {
         let mut disk = HardDisk::from_image(data).map_err(|error| explain(error.to_string()))?;
         disk.is_protected = is_protected;
         return Ok(MacDisk::HardDisk(disk));
     }
     let mut disk = Floppy::from_image(data).map_err(|_| {
         explain(
-            "it is neither a floppy disk with 400 or 800 KB nor a complete hard disk \
-             with a driver"
+            "it is neither a floppy disk with 400 or 800 KB nor a hard disk of a \
+             Macintosh"
                 .to_owned(),
         )
     })?;
@@ -158,6 +167,17 @@ impl Macintosh {
         }
     }
 
+    /// Returns the settings that the battery keeps (REQ-MAC-006).
+    pub fn settings(&self) -> &[u8; SETTINGS] {
+        &self.machine.bus.clock.memory
+    }
+
+    /// Replaces the settings, which the system reads when it starts
+    /// (REQ-MAC-006).
+    pub fn set_settings(&mut self, settings: [u8; SETTINGS]) {
+        self.machine.bus.clock.memory = settings;
+    }
+
     /// Returns the machine itself (REQ-MAINT-002).
     pub fn machine(&self) -> &Machine {
         &self.machine
@@ -201,7 +221,7 @@ impl Macintosh {
     ///
     /// The settings have a battery and stay as they are.
     pub fn restart(&mut self) {
-        let settings = self.machine.bus.clock.memory;
+        let settings = *self.settings();
         let disks = std::mem::take(&mut self.machine.bus.scsi.disks);
         let floppies = [0, 1].map(|drive| self.take_floppy(drive));
         *self = Self::new(
@@ -209,7 +229,7 @@ impl Macintosh {
             self.config.sample_rate,
             self.rom.clone(),
         );
-        self.machine.bus.clock.memory = settings;
+        self.set_settings(settings);
         self.machine.bus.scsi.disks = disks;
         for (drive, floppy) in floppies.into_iter().enumerate() {
             if let Some(floppy) = floppy {

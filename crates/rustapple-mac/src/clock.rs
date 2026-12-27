@@ -1,5 +1,8 @@
 //! The battery-powered clock and its memory for settings (REQ-MAC-006).
 
+/// Bytes of settings.
+pub const SETTINGS: usize = 256;
+
 /// Lines between the clock and port B.
 const DATA: u8 = 0x01;
 const TICK: u8 = 0x02;
@@ -35,7 +38,7 @@ pub struct Clock {
     /// Seconds since the start of 1904, where the Macintosh begins to count.
     pub seconds: u32,
     /// The settings that survive without power.
-    pub memory: [u8; 256],
+    pub memory: [u8; SETTINGS],
     is_protected: bool,
     phase: Phase,
     /// The bits received or still to be sent.
@@ -50,7 +53,7 @@ impl Clock {
     pub fn new(seconds: u32) -> Self {
         Self {
             seconds,
-            memory: [0; 256],
+            memory: [0; SETTINGS],
             is_protected: false,
             phase: Phase::default(),
             bits: 0,

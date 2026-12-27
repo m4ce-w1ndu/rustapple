@@ -230,7 +230,9 @@ Status: implemented for the functions that the Macintosh uses.
 
 The clock shall count seconds, and its 256 bytes of settings shall be readable and writable by both kinds of command.
 
-Status: partial. The settings are not yet kept when the program ends.
+The settings shall be kept when the program ends.
+
+Status: implemented.
 
 ### REQ-MAC-007: Screen
 
@@ -276,7 +278,7 @@ Status: implemented. System 3, 6 and 7 start from floppy disks, and a disk that 
 
 Hard disk images shall be readable and writable through the SCSI port, and the machine shall start from them.
 
-Status: implemented. System 7.5.5 starts from an image of a whole disk. Images with only a file system, which have no driver, are refused.
+Status: implemented. System 7.5.5 starts from an image of a whole disk.
 
 ## User interface
 
@@ -285,6 +287,12 @@ Status: implemented. System 7.5.5 starts from an image of a whole disk. Images w
 The user interface shall be built with Slint. The main window shall show the emulated display with a menu, a command bar and a status bar. The layout shall stay restrained, so that the display remains the centre of attention.
 
 Status: implemented.
+
+### REQ-MAC-014: Images of file systems
+
+An image that holds only a file system, as other emulators use them, shall work as a hard disk. The emulator shall add the driver that such an image lacks, written for this project, without changing the layout of the file.
+
+Status: implemented. System 6 starts from such an image, and System 6 and 7 use it next to other disks.
 
 ### REQ-UI-002: Sharp scaling
 

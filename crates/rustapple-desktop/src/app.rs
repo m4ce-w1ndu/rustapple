@@ -29,6 +29,7 @@ use crate::macintosh::{self, Macintosh, read_disk};
 use crate::media::{Media, read_media};
 use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
+use crate::parameter_memory::ParameterMemory;
 use crate::profile::{Profile, ProfileStore};
 use crate::rom_folder::rom_folder;
 use crate::tools::{self, LoadMode, Tools};
@@ -88,6 +89,8 @@ struct Session {
     display: FrameImage,
     audio: Sound,
     disks: Disks,
+    /// The settings of the Macintosh as saved.
+    parameters: ParameterMemory,
     /// The status of the disks as shown last.
     disk_status: [DiskStatus; DRIVES],
     /// When the disks were last looked at.
@@ -117,6 +120,7 @@ impl Session {
             display: FrameImage::default(),
             audio,
             disks: Disks::default(),
+            parameters: ParameterMemory::open(),
             disk_status: Default::default(),
             last_save: None,
             pending: None,
@@ -530,9 +534,12 @@ impl Session {
             }
             Pending::Load(path, unit) => self.load_file(window, &path, unit),
             Pending::Launch => self.launch(window),
-            // This fails only when no event loop exists, and then nothing is
-            // left to end.
-            Pending::Quit => drop(slint::quit_event_loop()),
+            Pending::Quit => {
+                self.save_parameters(window);
+                // This fails only when no event loop exists, and then nothing is
+                // left to end.
+                drop(slint::quit_event_loop());
+            }
         }
     }
 
@@ -556,15 +563,32 @@ impl Session {
         if let Some(problem) = problem {
             self.show_message(window, &problem);
         }
+        self.save_parameters(window);
+    }
+
+    /// Saves the settings that the battery of the Macintosh keeps
+    /// (REQ-MAC-006).
+    fn save_parameters(&mut self, window: &MainWindow) {
+        let Some(mac) = &self.macintosh else {
+            return;
+        };
+        if let Err(error) = self.parameters.save(mac.settings()) {
+            self.show_message(
+                window,
+                &format!("The settings of the Macintosh could not be saved ({error})."),
+            );
+        }
     }
 
     /// Starts the machine that the launcher describes (REQ-UI-013).
     fn launch(&mut self, window: &MainWindow) {
+        self.save_parameters(window);
         let sample_rate = self.audio.sample_rate();
         if let Some(started) = self.launcher.start(sample_rate) {
             let (launched, macintosh) = match started {
                 Started::AppleII(launched) => (*launched, None),
-                Started::Macintosh(mac, disks) => {
+                Started::Macintosh(mut mac, disks) => {
+                    mac.set_settings(self.parameters.settings());
                     let idle = Launched {
                         emulator: idle_emulator(sample_rate),
                         disks,

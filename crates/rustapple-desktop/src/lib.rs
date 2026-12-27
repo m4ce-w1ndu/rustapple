@@ -17,6 +17,7 @@ pub mod macintosh;
 pub mod media;
 pub mod meter;
 pub mod pacer;
+pub mod parameter_memory;
 pub mod profile;
 pub mod rom_folder;
 pub mod tools;
