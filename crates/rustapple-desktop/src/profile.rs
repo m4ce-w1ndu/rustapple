@@ -68,7 +68,7 @@ pub struct Profile {
     pub start: StartChoice,
     /// The model for the built-in ROM. Other ROMs bring their own.
     pub model: ModelChoice,
-    /// Size of the memory in kilobytes.
+    /// Size of the memory in kilobytes, or zero for the model's usual size.
     pub memory: u32,
     /// Slot of the Disk II controller, or zero for none.
     pub disk_slot: usize,
@@ -92,7 +92,7 @@ impl Default for Profile {
             name: "RustApple BASIC".to_owned(),
             start: StartChoice::default(),
             model: ModelChoice::default(),
-            memory: 64,
+            memory: 0,
             disk_slot: 6,
             hard_disk_slot: 0,
             system_rom: PathBuf::new(),
@@ -279,6 +279,7 @@ mod tests {
     fn files_can_be_edited_by_hand() {
         let profile: Profile = toml::from_str("name = \"x\"\nmemory = 5\ndisk_slot = 99").unwrap();
         assert_eq!(profile.memory_size(Model::AppleIIPlus), MemorySize::K64);
+        assert_eq!(profile.memory_size(Model::AppleIIe), MemorySize::K128);
         assert_eq!(profile.slots(), SlotLayout::empty());
         assert_eq!(profile.start, StartChoice::Basic);
     }
