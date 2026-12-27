@@ -8,7 +8,7 @@ export component AboutPanel inherits Rectangle {
     in property <string> version;
     callback close();
 
-    background: #000000b0;
+    background: Theme.smoke;
 
     // A click beside the panel closes it, and none reaches the window below.
     TouchArea {
@@ -18,10 +18,10 @@ export component AboutPanel inherits Rectangle {
     Rectangle {
         width: 380px;
         height: content.preferred-height;
-        border-radius: 12px;
+        border-radius: Theme.card-radius;
         border-width: 1px;
         border-color: Theme.border;
-        background: Theme.surface;
+        background: Theme.flyout;
 
         TouchArea { }
 

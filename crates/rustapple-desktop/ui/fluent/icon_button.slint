@@ -9,6 +9,8 @@ export component IconButton inherits Rectangle {
     in property <string> text;
     // Read out by screen readers. Buttons without a text need it.
     in property <string> description: root.text;
+    // Shown while the mouse rests on the button.
+    in property <string> tip: root.text == "" ? root.description : "";
     in property <bool> enabled: true;
     in property <bool> checked;
     callback clicked();
@@ -22,9 +24,10 @@ export component IconButton inherits Rectangle {
     background: !root.enabled ? transparent
         : touch.pressed ? Theme.pressed
         : touch.has-hover ? Theme.hover
+        : root.checked ? Theme.selected
         : transparent;
     opacity: root.enabled ? 1 : 0.4;
-    animate background { duration: 100ms; }
+    animate background { duration: Theme.quick; }
 
     accessible-role: button;
     accessible-label: root.description;
@@ -56,6 +59,12 @@ export component IconButton inherits Rectangle {
 
     touch := TouchArea {
         enabled: root.enabled;
+
+        // Says what a button without a text does, and which key does the same.
+        if root.tip != "": Tooltip {
+            text: @markdown("\{root.tip}");
+        }
+
         clicked => { root.clicked(); }
     }
 }

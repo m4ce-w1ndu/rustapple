@@ -22,7 +22,7 @@ export component DriveSlot inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
-    animate background { duration: 100ms; }
+    animate background { duration: Theme.quick; }
 
     accessible-role: button;
     accessible-label: "Drive " + root.number + ", " + (root.loaded ? root.disk : "empty");
@@ -44,7 +44,7 @@ export component DriveSlot inherits Rectangle {
                 width: 8px;
                 height: 8px;
                 border-radius: 4px;
-                background: root.active ? Theme.bad : Theme.border;
+                background: root.active ? #ff4d3d : Theme.border;
             }
         }
 

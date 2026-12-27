@@ -19,7 +19,7 @@ export component StatusBar inherits Rectangle {
 
     height: 30px;
     vertical-stretch: 0;
-    background: Theme.surface;
+    background: Theme.layer;
 
     Rectangle {
         y: 0;
@@ -39,7 +39,7 @@ export component StatusBar inherits Rectangle {
                 width: 8px;
                 height: 8px;
                 border-radius: 4px;
-                background: root.faulted ? Theme.bad : root.running ? Theme.good : Theme.accent;
+                background: root.faulted ? Theme.bad : root.running ? Theme.good : Theme.caution;
             }
         }
 

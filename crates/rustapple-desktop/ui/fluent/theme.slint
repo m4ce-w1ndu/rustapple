@@ -1,0 +1,53 @@
+import { Palette } from "std-widgets.slint";
+
+// The colours and measurements of the Fluent shell (REQ-UI-001, REQ-UI-019).
+//
+// Surfaces lie in layers. The window is the lowest, bars and side panes are one
+// step above it, and cards one more. Fluent separates layers by small steps in
+// brightness and hairlines, not by strong colours.
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    // The layers, from the lowest to the highest.
+    out property <color> window: self.dark ? #1c1c1c : #eeeeee;
+    out property <color> layer: self.dark ? #242424 : #f6f6f6;
+    out property <color> card: self.dark ? #2d2d2d : #fdfdfd;
+    out property <color> flyout: self.dark ? #2f2f2f : #ffffff;
+    // Around the emulated picture, which looks best on near black.
+    out property <color> stage: self.dark ? #101010 : #202020;
+
+    // Laid over any layer, so they are transparent.
+    out property <color> hover: self.dark ? #ffffff12 : #0000000c;
+    out property <color> pressed: self.dark ? #ffffff0a : #00000007;
+    out property <color> selected: self.dark ? #ffffff18 : #00000010;
+    out property <color> border: self.dark ? #ffffff17 : #0000001a;
+    out property <color> smoke: #0000006e;
+
+    out property <color> text: self.dark ? #ffffff : #1b1b1b;
+    out property <color> text-muted: self.dark ? #ffffffb8 : #000000a0;
+    out property <color> text-faint: self.dark ? #ffffff80 : #00000078;
+
+    // The accent comes from the user's desktop.
+    out property <brush> accent: Palette.accent-background;
+    out property <brush> on-accent: Palette.accent-foreground;
+    out property <color> good: self.dark ? #6ccb5f : #0f7b0f;
+    out property <color> caution: self.dark ? #fce100 : #9d5d00;
+    out property <color> bad: self.dark ? #ff99a4 : #c42b1c;
+
+    out property <length> spacing: 8px;
+    out property <length> radius: 4px;
+    out property <length> card-radius: 8px;
+    out property <length> control-height: 32px;
+    out property <length> text-size: 13px;
+    out property <length> small-text-size: 12px;
+    out property <length> subtitle-size: 15px;
+    out property <length> title-size: 26px;
+    out property <string> mono: "monospace";
+    out property <duration> quick: 100ms;
+    out property <duration> smooth: 250ms;
+
+    // Changes between light and dark (REQ-UI-015).
+    public function toggle-dark() {
+        Palette.color-scheme = self.dark ? ColorScheme.light : ColorScheme.dark;
+    }
+}

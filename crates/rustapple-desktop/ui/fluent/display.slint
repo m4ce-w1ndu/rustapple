@@ -19,7 +19,7 @@ export component Display inherits Rectangle {
     // The largest picture with the proportions of a monitor.
     property <length> fitted-height: floor(min(self.available-height, self.available-width * 3 / 4) / 1phx) * 1phx;
 
-    background: Theme.window;
+    background: Theme.stage;
     clip: true;
 
     Image {

@@ -1,10 +1,10 @@
-import { AboutPanel } from "components/about_panel.slint";
-import { Display } from "components/display.slint";
-import { DriveSlot } from "components/drive_slot.slint";
-import { IconButton } from "components/icon_button.slint";
-import { StatusBar } from "components/status_bar.slint";
-import { Theme } from "components/theme.slint";
-import { Toolbar, ToolbarSeparator } from "components/toolbar.slint";
+import { AboutPanel } from "fluent/about_panel.slint";
+import { Display } from "fluent/display.slint";
+import { DriveSlot } from "fluent/drive_slot.slint";
+import { IconButton } from "fluent/icon_button.slint";
+import { StatusBar } from "fluent/status_bar.slint";
+import { Theme } from "fluent/theme.slint";
+import { Toolbar, ToolbarSeparator } from "fluent/toolbar.slint";
 
 // The main window of the desktop frontend (REQ-UI-001).
 //
@@ -147,7 +147,7 @@ export component MainWindow inherits Window {
             }
 
             IconButton {
-                icon: @image-url("icons/scale.svg");
+                icon: @image-url("icons/launcher.svg");
                 text: root.integer-scaling ? "Integer" : "4:3";
                 description: "Display scaling";
                 min-width: 94px;
