@@ -4,11 +4,13 @@ import { Display } from "fluent/display.slint";
 import { Launcher } from "fluent/launcher.slint";
 import { StatusBar } from "fluent/status_bar.slint";
 import { Theme } from "fluent/theme.slint";
+import { ToolsDrawer } from "fluent/tools_drawer.slint";
 import { LauncherState } from "state/launcher.slint";
 import { MachineState } from "state/machine.slint";
+import { ToolsState } from "state/tools.slint";
 
 // Rust talks to these, and never to the shell itself (REQ-UI-019).
-export { LauncherState, MachineState }
+export { LauncherState, MachineState, ToolsState }
 
 // The main window of the desktop frontend (REQ-UI-001).
 //
@@ -142,6 +144,42 @@ export component MainWindow inherits Window {
         }
 
         Menu {
+            title: "Tools";
+
+            MenuItem {
+                title: "Debugger";
+                shortcut: @keys(F6);
+                checkable: true;
+                checked: ToolsState.panel == 1;
+                enabled: !LauncherState.visible;
+                activated => { ToolsState.panel = ToolsState.panel == 1 ? 0 : 1; }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: "Step Into";
+                shortcut: @keys(F11);
+                enabled: !LauncherState.visible && !MachineState.faulted;
+                activated => { ToolsState.step-into(); }
+            }
+
+            MenuItem {
+                title: "Step Over";
+                shortcut: @keys(F10);
+                enabled: !LauncherState.visible && !MachineState.faulted;
+                activated => { ToolsState.step-over(); }
+            }
+
+            MenuItem {
+                title: "Step Out";
+                shortcut: @keys(Shift + F11);
+                enabled: !LauncherState.visible && !MachineState.faulted && !MachineState.running;
+                activated => { ToolsState.step-out(); }
+            }
+        }
+
+        Menu {
             title: "Help";
 
             MenuItem {
@@ -186,10 +224,19 @@ export component MainWindow inherits Window {
     VerticalLayout {
         CommandBar { }
 
-        Display {
+        HorizontalLayout {
             vertical-stretch: 1;
-            frame: MachineState.frame;
-            integer-scaling: MachineState.integer-scaling;
+
+            Display {
+                horizontal-stretch: 1;
+                frame: MachineState.frame;
+                integer-scaling: MachineState.integer-scaling;
+                // Typing in one of the tools takes the keyboard away from the
+                // machine. A click on its picture gives it back.
+                clicked => { keys.focus(); }
+            }
+
+            ToolsDrawer { }
         }
 
         StatusBar { }

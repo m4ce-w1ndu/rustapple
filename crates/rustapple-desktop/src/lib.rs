@@ -16,6 +16,7 @@ pub mod meter;
 pub mod pacer;
 pub mod profile;
 pub mod rom_folder;
+pub mod tools;
 
 /// The code Slint generates from the files in `ui`.
 ///

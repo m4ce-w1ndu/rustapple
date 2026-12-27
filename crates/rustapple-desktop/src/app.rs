@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rfd::AsyncFileDialog;
+use rustapple_core::debugger::StopReason;
 use rustapple_core::machine::MachineConfig;
 use rustapple_core::rom::Model;
 use rustapple_core::slots::CardKind;
@@ -15,6 +16,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, 
 use crate::audio::Sound;
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
+use crate::inspector::parse_address;
 use crate::keyboard::{KeyQueue, translate};
 use crate::launch::{Launched, file_name, profile_for_files};
 use crate::launcher::{FileKind, Launcher, show_choices, strings};
@@ -23,7 +25,8 @@ use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
 use crate::profile::{Profile, ProfileStore};
 use crate::rom_folder::rom_folder;
-use crate::ui::{Drive, LauncherState, MachineState, MainWindow};
+use crate::tools::Tools;
+use crate::ui::{Drive, LauncherState, MachineState, MainWindow, ToolsState};
 
 /// How often to check whether a frame is due.
 ///
@@ -62,6 +65,7 @@ struct Session {
     /// drives come before the hard disks.
     disk_names: [String; 4],
     launcher: Launcher,
+    tools: Tools,
     /// Whether a machine has been started from the launcher.
     launched: bool,
     /// Whether to go on when the user returns from the launcher.
@@ -89,6 +93,7 @@ impl Session {
             audio,
             disk_names: Default::default(),
             launcher: Launcher::new(ProfileStore::open(), rom_folder()),
+            tools: Tools::default(),
             launched: false,
             resume: false,
         }
@@ -125,6 +130,8 @@ impl Session {
         if self.emulator.state() != state_before {
             self.show_state(window);
         }
+        self.tools
+            .tick(now, &self.emulator, &window.global::<ToolsState>());
     }
 
     /// Handles the Run and Pause button (REQ-UI-003).
@@ -133,6 +140,26 @@ impl Session {
         self.pacer.restart();
         self.meter.restart();
         self.show_state(window);
+    }
+
+    /// Lets the debugger move the machine and shows the result
+    /// (REQ-DEBUG-004, REQ-UI-016).
+    fn debug(&mut self, window: &MainWindow, action: impl FnOnce(&mut Emulator, &mut FrameImage)) {
+        action(&mut self.emulator, &mut self.display);
+        self.pacer.restart();
+        self.meter.restart();
+        if let Some(image) = self.display.take() {
+            window.global::<MachineState>().set_frame(image);
+        }
+        self.show_state(window);
+        self.show_tools(window);
+    }
+
+    /// Brings the tools up to date without waiting for the next tick
+    /// (REQ-UI-016).
+    fn show_tools(&mut self, window: &MainWindow) {
+        self.tools
+            .show(&self.emulator, &window.global::<ToolsState>());
     }
 
     /// Handles the Reset button (REQ-UI-003).
@@ -311,7 +338,13 @@ impl Session {
         shown.set_running(state == RunState::Running);
         shown.set_faulted(matches!(state, RunState::Faulted(_)));
         shown.set_state(slint::format!("{state}"));
-        shown.set_message(state.explanation().into());
+        let message = match self.emulator.stop_reason() {
+            Some(StopReason::Breakpoint(address)) => {
+                format!("Stopped at breakpoint ${address:04X}.")
+            }
+            _ => state.explanation(),
+        };
+        shown.set_message(message.into());
         shown.set_model(self.emulator.model_name().into());
         let bus = &self.emulator.machine().bus;
         shown.set_memory(slint::format!("{} KB", bus.memory.size().kilobytes()));
@@ -471,6 +504,33 @@ fn connect_launcher(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     });
 }
 
+/// Connects the developer tools (REQ-UI-016).
+fn connect_tools(window: &MainWindow, session: &Rc<RefCell<Session>>) {
+    let state = window.global::<ToolsState>();
+    state.on_step_into(with_session(window, session, |session, window| {
+        session.debug(window, Emulator::step_into);
+    }));
+    state.on_step_over(with_session(window, session, |session, window| {
+        session.debug(window, Emulator::step_over);
+    }));
+    state.on_step_out(with_session(window, session, |session, window| {
+        session.debug(window, |emulator, _| emulator.step_out());
+    }));
+    state.on_toggle_breakpoint({
+        let window = window.as_weak();
+        let session = Rc::clone(session);
+        move |text| {
+            let (Some(window), Some(address)) = (window.upgrade(), parse_address(&text)) else {
+                return false;
+            };
+            let mut session = session.borrow_mut();
+            session.emulator.toggle_breakpoint(address);
+            session.show_tools(&window);
+            true
+        }
+    });
+}
+
 /// Shows a file dialog for one of the launcher's files (REQ-UI-013).
 fn choose_launcher_file(kind: FileKind, window: Weak<MainWindow>, session: Rc<RefCell<Session>>) {
     let dialog = AsyncFileDialog::new().set_title(kind.title());
@@ -522,6 +582,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         state.set_message(slint::format!("No sound: {error}"));
     }
     connect_launcher(&window, &session);
+    connect_tools(&window, &session);
     session.borrow_mut().open_launcher(&window);
     let files: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if !files.is_empty() {

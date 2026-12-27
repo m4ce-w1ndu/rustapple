@@ -1,0 +1,180 @@
+import { ScrollView } from "std-widgets.slint";
+import { MachineState } from "../state/machine.slint";
+import { ToolsState } from "../state/tools.slint";
+import { Segments } from "controls.slint";
+import { DebuggerPanel } from "debugger_panel.slint";
+import { IconButton } from "icon_button.slint";
+import { Theme } from "theme.slint";
+
+// The registers and flags, which every panel shows (REQ-UI-016).
+component Processor inherits VerticalLayout {
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 4px;
+
+        for register in ToolsState.registers: Rectangle {
+            height: 44px;
+            min-width: 0px;
+            horizontal-stretch: 1;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: register.changed ? Theme.accent : Theme.border;
+            background: Theme.card;
+
+            VerticalLayout {
+                padding: 4px;
+                alignment: center;
+
+                Text {
+                    text: register.name;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: register.value;
+                    color: register.changed ? Theme.accent : Theme.text;
+                    font-family: Theme.mono;
+                    font-size: Theme.subtitle-size;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 4px;
+
+        for flag in ToolsState.flags: Rectangle {
+            height: 24px;
+            horizontal-stretch: 1;
+            border-radius: Theme.radius;
+            border-width: flag.set ? 0px : 1px;
+            border-color: Theme.border;
+            background: flag.set ? Theme.accent : transparent;
+
+            accessible-role: checkbox;
+            accessible-label: flag.meaning;
+            accessible-checked: flag.set;
+
+            Text {
+                text: flag.letter;
+                color: flag.set ? Theme.on-accent : Theme.text-faint;
+                font-family: Theme.mono;
+                font-size: Theme.small-text-size;
+            }
+
+            Tooltip {
+                text: @markdown("\{flag.meaning}");
+            }
+        }
+    }
+}
+
+// The pane at the right edge with the developer tools (REQ-UI-016).
+//
+// It slides in and makes the picture smaller, but never covers it.
+export component ToolsDrawer inherits Rectangle {
+    // The panel stays in place while the drawer slides shut.
+    property <int> shown: 1;
+    property <int> panel: ToolsState.panel;
+    changed panel => {
+        if (self.panel != 0) {
+            self.shown = self.panel;
+        }
+    }
+
+    width: ToolsState.panel == 0 ? 0px : 404px;
+    animate width { duration: Theme.smooth; easing: ease-out; }
+    background: Theme.layer;
+    clip: true;
+
+    if root.width > 0: Rectangle {
+        x: 0;
+        width: 404px;
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 6px;
+
+                Segments {
+                    choices: ["Debugger"];
+                    current: root.shown - 1;
+                    selected(index) => { ToolsState.panel = index + 1; }
+                }
+
+                Rectangle { }
+
+                IconButton {
+                    icon: @image-url("../icons/close.svg");
+                    description: "Close the tools";
+                    clicked => { ToolsState.panel = 0; }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 2px;
+
+                IconButton {
+                    icon: MachineState.running ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+                    text: MachineState.running ? "Pause" : "Run";
+                    tip: self.text + " (F5)";
+                    min-width: 82px;
+                    enabled: !MachineState.faulted;
+                    clicked => { MachineState.toggle-pause(); }
+                }
+
+                IconButton {
+                    icon: @image-url("../icons/step-into.svg");
+                    text: "Into";
+                    tip: "Execute one instruction (F11)";
+                    enabled: !MachineState.faulted;
+                    clicked => { ToolsState.step-into(); }
+                }
+
+                IconButton {
+                    icon: @image-url("../icons/step-over.svg");
+                    text: "Over";
+                    tip: "Execute one instruction, and a subroutine as a whole (F10)";
+                    enabled: !MachineState.faulted;
+                    clicked => { ToolsState.step-over(); }
+                }
+
+                IconButton {
+                    icon: @image-url("../icons/step-out.svg");
+                    text: "Out";
+                    tip: "Run until the subroutine returns (Shift+F11)";
+                    enabled: !MachineState.faulted && !MachineState.running;
+                    clicked => { ToolsState.step-out(); }
+                }
+
+                Rectangle { }
+
+                IconButton {
+                    icon: @image-url("../icons/reset.svg");
+                    description: "Reset (F12)";
+                    clicked => { MachineState.reset(); }
+                }
+            }
+
+            Processor { }
+
+            ScrollView {
+                vertical-stretch: 1;
+
+                if root.shown == 1: DebuggerPanel { }
+            }
+        }
+
+        Rectangle {
+            x: 0;
+            width: 1px;
+            background: Theme.border;
+        }
+    }
+}

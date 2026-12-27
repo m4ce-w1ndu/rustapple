@@ -1,0 +1,48 @@
+// What a window needs to know about the developer tools (REQ-UI-016,
+// REQ-UI-019).
+
+// A register of the processor.
+export struct RegisterView {
+    name: string,
+    value: string,
+    // Whether the last step changed it.
+    changed: bool,
+}
+
+// A flag of the status register.
+export struct FlagView {
+    letter: string,
+    meaning: string,
+    set: bool,
+}
+
+// One line of the program listing.
+export struct CodeLine {
+    address: string,
+    bytes: string,
+    text: string,
+    // Whether this instruction is executed next.
+    current: bool,
+    breakpoint: bool,
+}
+
+export global ToolsState {
+    // The open panel: 0 for none, 1 for the debugger.
+    in-out property <int> panel;
+
+    in property <[RegisterView]> registers;
+    in property <[FlagView]> flags;
+    in property <[CodeLine]> code;
+    // What the next instruction does.
+    in property <string> note;
+    // The bytes on the stack, the newest first.
+    in property <string> stack;
+    in property <[string]> breakpoints;
+
+    callback step-into();
+    callback step-over();
+    callback step-out();
+    // Sets or removes a breakpoint at an address in hexadecimal. Returns
+    // whether the address could be read.
+    callback toggle-breakpoint(address: string) -> bool;
+}

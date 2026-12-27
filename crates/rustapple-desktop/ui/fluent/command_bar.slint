@@ -1,5 +1,6 @@
 import { LauncherState } from "../state/launcher.slint";
 import { MachineState } from "../state/machine.slint";
+import { ToolsState } from "../state/tools.slint";
 import { DriveSlot } from "drive_slot.slint";
 import { IconButton } from "icon_button.slint";
 import { Theme } from "theme.slint";
@@ -83,7 +84,14 @@ export component CommandBar inherits Rectangle {
             clicked => { MachineState.toggle-sound(); }
         }
 
-        @children
+        Separator { }
+
+        IconButton {
+            icon: @image-url("../icons/bug.svg");
+            description: "Debugger (F6)";
+            checked: ToolsState.panel == 1;
+            clicked => { ToolsState.panel = ToolsState.panel == 1 ? 0 : 1; }
+        }
     }
 
     Rectangle {

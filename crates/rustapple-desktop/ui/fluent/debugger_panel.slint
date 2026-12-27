@@ -1,0 +1,174 @@
+import { Button, LineEdit } from "std-widgets.slint";
+import { CodeLine, ToolsState } from "../state/tools.slint";
+import { SectionTitle } from "controls.slint";
+import { IconButton } from "icon_button.slint";
+import { Theme } from "theme.slint";
+
+// One line of the listing. A click sets or removes a breakpoint (REQ-UI-016).
+component CodeRow inherits Rectangle {
+    in property <CodeLine> line;
+    callback clicked();
+
+    height: 21px;
+    border-radius: Theme.radius;
+    background: root.line.current ? Theme.accent : touch.has-hover ? Theme.hover : transparent;
+
+    property <brush> ink: root.line.current ? Theme.on-accent : Theme.text;
+
+    accessible-role: button;
+    accessible-label: root.line.address + " " + root.line.text + (root.line.breakpoint ? ", breakpoint" : "");
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    if root.line.breakpoint || touch.has-hover: Rectangle {
+        x: 6px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: root.line.breakpoint ? #e5484d : Theme.border;
+        border-width: root.line.breakpoint && root.line.current ? 1px : 0px;
+        border-color: Theme.on-accent;
+    }
+
+    Text {
+        x: 24px;
+        text: root.line.address;
+        color: root.ink;
+        opacity: 0.75;
+        font-family: Theme.mono;
+        font-size: Theme.small-text-size;
+    }
+
+    Text {
+        x: 72px;
+        text: root.line.bytes;
+        color: root.ink;
+        opacity: 0.55;
+        font-family: Theme.mono;
+        font-size: Theme.small-text-size;
+    }
+
+    Text {
+        x: 148px;
+        text: root.line.text;
+        color: root.ink;
+        font-family: Theme.mono;
+        font-size: Theme.text-size;
+    }
+}
+
+// The program around the program counter (REQ-UI-016, REQ-UI-018).
+export component Listing inherits Rectangle {
+    // How many lines to show at most.
+    in property <int> lines: 100;
+
+    border-radius: Theme.card-radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.card;
+
+    VerticalLayout {
+        padding: 6px;
+        alignment: start;
+
+        for line[index] in ToolsState.code: Rectangle {
+            height: index < root.lines ? 21px : 0px;
+
+            if index < root.lines: CodeRow {
+                line: line;
+                clicked => { ToolsState.toggle-breakpoint(line.address); }
+            }
+        }
+    }
+}
+
+// The debugger: listing, explanation, stack and breakpoints (REQ-DEBUG-004,
+// REQ-UI-016).
+export component DebuggerPanel inherits VerticalLayout {
+    spacing: 6px;
+    alignment: start;
+
+    Listing { }
+
+    Text {
+        text: ToolsState.note;
+        color: Theme.text-muted;
+        font-size: Theme.small-text-size;
+        wrap: word-wrap;
+        // Room for two lines, so that nothing jumps while stepping.
+        height: 34px;
+    }
+
+    SectionTitle { text: "Stack"; }
+
+    Text {
+        text: ToolsState.stack == "" ? "Empty" : ToolsState.stack;
+        color: ToolsState.stack == "" ? Theme.text-faint : Theme.text;
+        font-family: Theme.mono;
+        font-size: Theme.text-size;
+        overflow: elide;
+    }
+
+    SectionTitle { text: "Breakpoints"; }
+
+    HorizontalLayout {
+        spacing: 6px;
+
+        address := LineEdit {
+            placeholder-text: "Address, for example FDED";
+            horizontal-stretch: 1;
+            accepted(text) => {
+                if (ToolsState.toggle-breakpoint(text)) {
+                    self.text = "";
+                }
+            }
+        }
+
+        Button {
+            text: "Set";
+            enabled: address.text != "";
+            clicked => { address.accepted(address.text); }
+        }
+    }
+
+    if ToolsState.breakpoints.length == 0: Text {
+        text: "Click a line above, or type an address. The machine stops there before the instruction is executed.";
+        color: Theme.text-faint;
+        font-size: Theme.small-text-size;
+        wrap: word-wrap;
+    }
+
+    for breakpoint in ToolsState.breakpoints: HorizontalLayout {
+        spacing: 8px;
+        padding-left: 6px;
+
+        Rectangle {
+            width: 10px;
+
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: #e5484d;
+            }
+        }
+
+        Text {
+            text: "$" + breakpoint;
+            color: Theme.text;
+            font-family: Theme.mono;
+            font-size: Theme.text-size;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        IconButton {
+            icon: @image-url("../icons/close.svg");
+            description: "Remove the breakpoint at " + breakpoint;
+            clicked => { ToolsState.toggle-breakpoint(breakpoint); }
+        }
+    }
+}

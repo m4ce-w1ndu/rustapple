@@ -10,6 +10,8 @@ export component Display inherits Rectangle {
     // margin and slightly different proportions.
     in property <bool> integer-scaling;
 
+    callback clicked();
+
     property <length> margin: 10px;
     property <length> available-width: self.width - 2 * self.margin;
     property <length> available-height: self.height - 2 * self.margin;
@@ -21,6 +23,10 @@ export component Display inherits Rectangle {
 
     background: Theme.stage;
     clip: true;
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
 
     Image {
         source: root.frame;
