@@ -4,6 +4,7 @@
 //! be tested against a plain array of bytes.
 
 mod addressing;
+mod arithmetic;
 
 use std::error::Error;
 use std::fmt;
@@ -284,6 +285,36 @@ impl Cpu {
                 self.pc = self.pull_word(bus);
                 6
             }
+            // ORA
+            0x09 => self.ora(bus, Mode::Immediate),
+            0x05 => self.ora(bus, Mode::ZeroPage),
+            0x15 => self.ora(bus, Mode::ZeroPageX),
+            0x0D => self.ora(bus, Mode::Absolute),
+            0x1D => self.ora(bus, Mode::AbsoluteX),
+            0x19 => self.ora(bus, Mode::AbsoluteY),
+            0x01 => self.ora(bus, Mode::IndexedIndirect),
+            0x11 => self.ora(bus, Mode::IndirectIndexed),
+            // AND
+            0x29 => self.and(bus, Mode::Immediate),
+            0x25 => self.and(bus, Mode::ZeroPage),
+            0x35 => self.and(bus, Mode::ZeroPageX),
+            0x2D => self.and(bus, Mode::Absolute),
+            0x3D => self.and(bus, Mode::AbsoluteX),
+            0x39 => self.and(bus, Mode::AbsoluteY),
+            0x21 => self.and(bus, Mode::IndexedIndirect),
+            0x31 => self.and(bus, Mode::IndirectIndexed),
+            // EOR
+            0x49 => self.eor(bus, Mode::Immediate),
+            0x45 => self.eor(bus, Mode::ZeroPage),
+            0x55 => self.eor(bus, Mode::ZeroPageX),
+            0x4D => self.eor(bus, Mode::Absolute),
+            0x5D => self.eor(bus, Mode::AbsoluteX),
+            0x59 => self.eor(bus, Mode::AbsoluteY),
+            0x41 => self.eor(bus, Mode::IndexedIndirect),
+            0x51 => self.eor(bus, Mode::IndirectIndexed),
+            // BIT
+            0x24 => self.bit(bus, Mode::ZeroPage),
+            0x2C => self.bit(bus, Mode::Absolute),
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -489,7 +520,7 @@ mod tests {
     use super::*;
 
     /// A bus with 64K of plain RAM and no devices.
-    struct FlatBus(Vec<u8>);
+    pub(super) struct FlatBus(pub(super) Vec<u8>);
 
     impl Bus for FlatBus {
         /// Returns the stored byte (REQ-MAINT-002).
@@ -551,7 +582,7 @@ mod tests {
 
     /// Returns a processor about to run `program` from `$0300`, and its bus
     /// (REQ-MAINT-002).
-    fn prepare(program: &[u8]) -> (Cpu, FlatBus) {
+    pub(super) fn prepare(program: &[u8]) -> (Cpu, FlatBus) {
         let mut bus = FlatBus(vec![0; 0x1_0000]);
         bus.0[0x0300..0x0300 + program.len()].copy_from_slice(program);
         let mut cpu = Cpu::new(CpuVariant::Nmos6502);
