@@ -2,11 +2,14 @@
 
 use super::Symbols;
 
+/// The complaint about a result that not even 32 bits can hold.
+const TOO_LARGE: &str = "the number is too large";
+
 /// Reads an expression from text (REQ-DEBUG-003).
 ///
 /// Values are kept in 32 bits so that sums and differences cannot overflow
-/// before their range is checked. Operators are applied from left to right,
-/// without precedence.
+/// before their range is checked. `*` and `/` come before the other operators,
+/// which are applied from left to right.
 pub(super) struct Parser<'a> {
     text: &'a str,
     /// The address of the current line, written `*`.
@@ -40,33 +43,47 @@ impl<'a> Parser<'a> {
         if part.is_some() {
             self.text = &self.text[1..];
         }
-        let mut value = self.term()?;
-        loop {
-            self.text = self.text.trim_start();
-            let Some(operator) = self.text.chars().next() else {
-                break;
-            };
+        let mut value = self.product()?;
+        while let Some(operator) = self.next_operator() {
             self.text = &self.text[operator.len_utf8()..];
             let right = match operator {
-                '+' | '-' | '*' | '/' | '&' | '|' => self.term()?,
+                '+' | '-' | '&' | '|' => self.product()?,
                 _ => return Err(format!("unexpected \u{201C}{operator}\u{201D}")),
             };
             value = match operator {
-                '+' => value.checked_add(right),
-                '-' => value.checked_sub(right),
-                '*' => value.checked_mul(right),
-                '/' if right == 0 => return Err("division by zero".to_owned()),
-                '/' => value.checked_div(right),
-                '&' => Some(value & right),
-                _ => Some(value | right),
-            }
-            .ok_or("the number is too large")?;
+                '+' => value.checked_add(right).ok_or(TOO_LARGE)?,
+                '-' => value.checked_sub(right).ok_or(TOO_LARGE)?,
+                '&' => value & right,
+                _ => value | right,
+            };
         }
         Ok(match part {
             Some('<') => value & 0xFF,
             Some(_) => value >> 8 & 0xFF,
             None => value,
         })
+    }
+
+    /// Reads values that are multiplied or divided (REQ-DEBUG-003).
+    fn product(&mut self) -> Result<i32, String> {
+        let mut value = self.term()?;
+        while let Some(operator @ ('*' | '/')) = self.next_operator() {
+            self.text = &self.text[1..];
+            let right = self.term()?;
+            value = match operator {
+                '*' => value.checked_mul(right),
+                _ if right == 0 => return Err("division by zero".to_owned()),
+                _ => value.checked_div(right),
+            }
+            .ok_or(TOO_LARGE)?;
+        }
+        Ok(value)
+    }
+
+    /// Returns the character that follows a value, if any (REQ-DEBUG-003).
+    fn next_operator(&mut self) -> Option<char> {
+        self.text = self.text.trim_start();
+        self.text.chars().next()
     }
 
     /// Reads one number, character, name or `*` (REQ-DEBUG-003).

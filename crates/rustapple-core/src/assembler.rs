@@ -564,7 +564,7 @@ mod tests {
         let source = "
             .org $2000
             screen = $0400
-            count = 3 * 2
+            count = 2 + 2 * 2
             start:  ldx #count-1    ; a comment
             @loop:  lda text,x
                     sta screen+$80,x
