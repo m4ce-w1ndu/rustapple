@@ -4,6 +4,7 @@
 //! in a library makes it easy to test (REQ-MAINT-002).
 
 pub mod app;
+pub mod audio;
 pub mod display;
 pub mod emulator;
 pub mod keyboard;
