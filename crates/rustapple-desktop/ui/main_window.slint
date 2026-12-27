@@ -1,6 +1,17 @@
+import { Display } from "components/display.slint";
+
 // The main window of the desktop frontend (REQ-UI-001).
 export component MainWindow inherits Window {
+    // The picture made by the core (REQ-VIDEO-001).
+    in property <image> frame;
+
     title: "RustApple II";
     preferred-width: 1160px;
     preferred-height: 860px;
+    min-width: 580px;
+    min-height: 460px;
+
+    Display {
+        frame: root.frame;
+    }
 }

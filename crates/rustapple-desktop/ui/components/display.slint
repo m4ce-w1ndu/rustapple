@@ -1,0 +1,24 @@
+// The emulated monitor (REQ-UI-002).
+//
+// The picture is always scaled by a whole number of device pixels, which is
+// why the sizes use phx and not px. Any space left over stays black.
+export component Display inherits Rectangle {
+    in property <image> frame;
+
+    // At scale 1 every framebuffer pixel is one device pixel wide and two high.
+    property <int> scale: max(1, floor(min(self.width / 560phx, self.height / 384phx)));
+
+    background: black;
+    clip: true;
+
+    Image {
+        source: root.frame;
+        width: root.scale * 560phx;
+        height: root.scale * 384phx;
+        // Start on a whole device pixel, or the edges would fall between two.
+        x: floor((parent.width - self.width) / 2phx) * 1phx;
+        y: floor((parent.height - self.height) / 2phx) * 1phx;
+        image-fit: fill;
+        image-rendering: pixelated;
+    }
+}
