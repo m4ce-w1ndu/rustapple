@@ -100,8 +100,62 @@ pub fn flash_phase(frame_number: u64) -> bool {
     frame_number / FLASH_FRAMES % 2 == 1
 }
 
-/// Colours of the dots on one line, as positions in the colour table.
-type Line = [usize; FRAME_WIDTH];
+/// The kinds of monitor that can be connected (REQ-VIDEO-005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Monitor {
+    /// A colour monitor or television.
+    #[default]
+    Colour,
+    /// A monochrome monitor with white dots.
+    White,
+    /// A monochrome monitor with green dots.
+    Green,
+    /// A monochrome monitor with amber dots.
+    Amber,
+}
+
+/// One line of the picture, as each kind of monitor sees it.
+///
+/// The machine sends a single stream of dots. A monochrome monitor shows them
+/// as they are, while a colour monitor reads groups of them as colours.
+struct Line {
+    dots: [bool; FRAME_WIDTH],
+    /// Positions in the colour table.
+    colours: [usize; FRAME_WIDTH],
+}
+
+impl Line {
+    /// Creates a line whose dots look white in colour too, such as text
+    /// (REQ-VIDEO-003).
+    fn from_dots(dots: [bool; FRAME_WIDTH]) -> Self {
+        Self {
+            dots,
+            colours: dots.map(|lit| if lit { WHITE } else { BLACK }),
+        }
+    }
+
+    /// Creates a line from solid colours (REQ-VIDEO-003, REQ-VIDEO-005).
+    ///
+    /// The four bits of a lo-res colour are the dots it consists of, repeated
+    /// across the line. Monochrome monitors show them as stripes.
+    fn from_colours(colours: [usize; FRAME_WIDTH]) -> Self {
+        Self {
+            dots: std::array::from_fn(|x| colours[x] >> (x % 4) & 1 != 0),
+            colours,
+        }
+    }
+
+    /// Returns the RGB value of a dot on the given monitor (REQ-VIDEO-005).
+    fn pixel(&self, x: usize, monitor: Monitor) -> [u8; 3] {
+        let ink = match monitor {
+            Monitor::Colour => return LORES_COLOURS[self.colours[x]],
+            Monitor::White => [0xF0, 0xF0, 0xF0],
+            Monitor::Green => [0x33, 0xFF, 0x66],
+            Monitor::Amber => [0xFF, 0xB0, 0x20],
+        };
+        if self.dots[x] { ink } else { [0, 0, 0] }
+    }
+}
 
 /// Everything that decides what a line of the picture looks like
 /// (REQ-VIDEO-003).
@@ -113,10 +167,12 @@ pub struct Screen<'a> {
     pub switches: DisplaySwitches,
     /// Whether flashing text is in its light phase.
     pub flash: bool,
+    /// The monitor the picture is drawn for.
+    pub monitor: Monitor,
 }
 
 impl Screen<'_> {
-    /// Draws one line of the picture (REQ-VIDEO-003).
+    /// Draws one line of the picture (REQ-VIDEO-003, REQ-VIDEO-005).
     ///
     /// # Panics
     ///
@@ -130,8 +186,8 @@ impl Screen<'_> {
         } else {
             self.lores_line(y)
         };
-        for (x, colour) in line.into_iter().enumerate() {
-            frame.set_pixel(x, y, LORES_COLOURS[colour]);
+        for x in 0..FRAME_WIDTH {
+            frame.set_pixel(x, y, line.pixel(x, self.monitor));
         }
     }
 
@@ -147,16 +203,14 @@ impl Screen<'_> {
     /// Draws a line of 40 column text (REQ-VIDEO-003).
     fn text_line(&self, y: usize) -> Line {
         let codes = self.fetch(text_row_address(self.switches.page2, y / CELL_HEIGHT));
-        let mut line = [BLACK; FRAME_WIDTH];
-        for (code, cell) in codes.into_iter().zip(line.chunks_mut(CELL_WIDTH * 2)) {
+        let mut dots = [false; FRAME_WIDTH];
+        for (code, cell) in codes.into_iter().zip(dots.chunks_mut(CELL_WIDTH * 2)) {
             let bits = self.character(code).row(y % CELL_HEIGHT);
-            for (pixel, dots) in cell.chunks_mut(2).enumerate() {
-                if bits & (0x40 >> pixel) != 0 {
-                    dots.fill(WHITE);
-                }
+            for (pixel, pair) in cell.chunks_mut(2).enumerate() {
+                pair.fill(bits & (0x40 >> pixel) != 0);
             }
         }
-        line
+        Line::from_dots(dots)
     }
 
     /// Works out the look of a screen code on this model (REQ-VIDEO-003).
@@ -171,11 +225,11 @@ impl Screen<'_> {
     /// the upper block in the low half of the byte.
     fn lores_line(&self, y: usize) -> Line {
         let bytes = self.fetch(text_row_address(self.switches.page2, y / CELL_HEIGHT));
-        let mut line = [BLACK; FRAME_WIDTH];
-        for (byte, cell) in bytes.into_iter().zip(line.chunks_mut(CELL_WIDTH * 2)) {
+        let mut colours = [BLACK; FRAME_WIDTH];
+        for (byte, cell) in bytes.into_iter().zip(colours.chunks_mut(CELL_WIDTH * 2)) {
             cell.fill(block_colour(byte, y));
         }
-        line
+        Line::from_colours(colours)
     }
 
     /// Draws a hi-res line (REQ-VIDEO-003).
@@ -198,16 +252,25 @@ impl Screen<'_> {
             (true, false) => ORANGE,
         };
 
-        let mut line = [BLACK; FRAME_WIDTH];
-        for (x, dots) in line.chunks_mut(2).enumerate() {
-            dots.fill(match (lit(x.wrapping_sub(1)), lit(x), lit(x + 1)) {
+        let mut colours = [BLACK; FRAME_WIDTH];
+        for (x, pair) in colours.chunks_mut(2).enumerate() {
+            pair.fill(match (lit(x.wrapping_sub(1)), lit(x), lit(x + 1)) {
                 (false, true, false) => hue(x),
                 (_, true, _) => WHITE,
                 (true, false, true) => hue(x - 1),
                 (_, false, _) => BLACK,
             });
         }
-        line
+
+        let mut dots = [false; FRAME_WIDTH];
+        for x in (0..HIRES_WIDTH).filter(|x| lit(*x)) {
+            // The delay from bit 7 is one dot. It can push the last pixel past
+            // the edge of the line.
+            let start = x * 2 + usize::from(bytes[x / CELL_WIDTH] >> 7);
+            let end = (start + 2).min(FRAME_WIDTH);
+            dots[start..end].fill(true);
+        }
+        Line { dots, colours }
     }
 }
 
@@ -271,6 +334,7 @@ mod tests {
             memory,
             switches,
             flash,
+            monitor: Monitor::Colour,
         };
         for y in 0..FRAME_HEIGHT {
             screen.draw_line(frame, y);
@@ -380,5 +444,29 @@ mod tests {
         let frame = hires_frame(0x03, 0x00);
         let colours: Vec<_> = (0..4).map(|x| colour_at(&frame, x, 0)).collect();
         assert_eq!(colours, [WHITE, WHITE, BLACK, BLACK]);
+    }
+
+    /// Checks that a monochrome monitor shows the dots of a hi-res byte, with
+    /// the delay from bit 7, and no colours (REQ-VIDEO-005).
+    #[test]
+    fn monochrome_shows_single_dots() {
+        let mut memory = empty_memory();
+        memory.write(Bank::Main, 0x2000, 0x81);
+        let screen = Screen {
+            memory: &memory,
+            switches: DisplaySwitches {
+                text: false,
+                hires: true,
+                ..DisplaySwitches::default()
+            },
+            flash: false,
+            monitor: Monitor::White,
+        };
+        let mut frame = FrameBuffer::new();
+        screen.draw_line(&mut frame, 0);
+        let lit: Vec<_> = (0..FRAME_WIDTH)
+            .filter(|x| frame.as_bytes()[x * BYTES_PER_PIXEL] != 0)
+            .collect();
+        assert_eq!(lit, [1, 2]);
     }
 }

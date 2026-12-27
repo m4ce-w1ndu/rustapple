@@ -5,7 +5,7 @@ use crate::cpu::{Cpu, CpuError, CpuVariant};
 use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::rom::{Model, SystemRom};
 use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
-use crate::video::{FRAME_HEIGHT, FrameBuffer, Screen, flash_phase};
+use crate::video::{FRAME_HEIGHT, FrameBuffer, Monitor, Screen, flash_phase};
 
 /// Settings chosen when a machine is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,8 @@ pub struct Machine {
     pub cpu: Cpu,
     /// Memory and the devices reached by address.
     pub bus: SystemBus,
+    /// The monitor that pictures are drawn for (REQ-VIDEO-005).
+    pub monitor: Monitor,
     /// Cycles executed since the machine was created.
     cycles: u64,
     /// The cycle count at which the current frame ends.
@@ -61,6 +63,7 @@ impl Machine {
             model,
             cpu: Cpu::new(variant),
             bus,
+            monitor: Monitor::default(),
             cycles: 0,
             frame_end: 0,
             frame: FrameBuffer::new(),
@@ -128,6 +131,7 @@ impl Machine {
                 memory: &self.bus.memory,
                 switches: self.bus.visible_display(),
                 flash: flash_phase(self.frame_number),
+                monitor: self.monitor,
             };
             screen.draw_line(&mut self.frame, self.next_line);
             self.next_line += 1;
