@@ -43,4 +43,4 @@ The desktop program uses Slint under the [Slint Royalty-free License 2.0](https:
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
 
-LinApple served as a reference for how the hardware behaves. It is licensed under GPL version 2, so its code must not be copied into this project.
+Everything in this repository is original work. Other emulators may be consulted to learn how the hardware behaves, but no code, text or data may be copied from them.

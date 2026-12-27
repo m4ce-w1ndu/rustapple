@@ -11,13 +11,32 @@ use super::{SECTOR_SIZE, SECTORS};
 const VOLUME: u8 = 254;
 
 /// The disk bytes that stand for the 64 possible six-bit values.
-#[rustfmt::skip]
-const DISK_BYTES: [u8; 64] = [
-    0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6, 0xA7, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xB2, 0xB3,
-    0xB4, 0xB5, 0xB6, 0xB7, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xCB, 0xCD, 0xCE, 0xCF, 0xD3,
-    0xD6, 0xD7, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF, 0xE5, 0xE6, 0xE7, 0xE9, 0xEA, 0xEB, 0xEC,
-    0xED, 0xEE, 0xEF, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF,
-];
+const DISK_BYTES: [u8; 64] = disk_bytes();
+
+/// Finds the disk bytes from the limits of the drive (REQ-DISK-003,
+/// REQ-MAINT-005).
+///
+/// The electronics need a one in bit 7, two neighbouring ones somewhere in the
+/// other bits, and at most one pair of neighbouring zeros. `$AA` and `$D5` are
+/// kept free for markers. Exactly 64 values pass, and they are used in order.
+const fn disk_bytes() -> [u8; 64] {
+    let mut table = [0; 64];
+    let mut count = 0;
+    let mut byte: u8 = 0x80;
+    loop {
+        let ones = byte & (byte << 1) & 0x7E;
+        let zeros = !byte & (!byte << 1) & 0xFE;
+        if ones != 0 && zeros.count_ones() <= 1 && byte != 0xAA && byte != 0xD5 {
+            table[count] = byte;
+            count += 1;
+        }
+        if byte == 0xFF {
+            assert!(count == table.len());
+            return table;
+        }
+        byte += 1;
+    }
+}
 
 /// Bytes at the start of a sector's data that hold leftover low bits.
 const LOW_BITS_SIZE: usize = 86;

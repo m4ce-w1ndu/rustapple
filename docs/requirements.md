@@ -275,3 +275,9 @@ Status: implemented. The one exception is the code that Slint generates.
 The repository shall not contain Apple ROMs or commercial disk images. Anything the tests need shall be written for this project.
 
 Status: implemented.
+
+### REQ-MAINT-005: Original work
+
+All code, text, artwork and tables in the repository shall be written for this project. Other emulators may be consulted to learn how the hardware behaves, but nothing shall be copied from them. Everything the program shows on its own account, including the built-in ROM, shall carry RustApple II's own words and logo. What a user's ROM or disk prints is outside the project's control.
+
+Status: implemented. The repository and its history were compared with the reference emulator, and no shared text was found.
