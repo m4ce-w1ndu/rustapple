@@ -6,6 +6,7 @@
 
 pub mod bus;
 pub mod cpu;
+pub mod disk;
 pub mod display;
 pub mod input;
 pub mod memory;
