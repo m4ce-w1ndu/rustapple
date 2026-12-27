@@ -88,8 +88,10 @@ impl Tools {
             }),
         );
         let rows = self.code.rows(machine, CODE_ROWS);
-        let current = rows.iter().find(|row| row.is_current);
-        state.set_note(current.map(explain).unwrap_or_default().into());
+        let current = rows.iter().position(|row| row.is_current);
+        state.set_current_line(current.unwrap_or_default() as i32);
+        let note = current.map(|index| explain(&rows[index]));
+        state.set_note(note.unwrap_or_default().into());
         sync(
             &self.code_lines,
             rows.into_iter().map(|row| CodeLine {

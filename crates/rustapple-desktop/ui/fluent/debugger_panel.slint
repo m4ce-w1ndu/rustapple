@@ -62,9 +62,12 @@ component CodeRow inherits Rectangle {
 
 // The program around the program counter (REQ-UI-016, REQ-UI-018).
 export component Listing inherits Rectangle {
-    // How many lines to show at most.
-    in property <int> lines: 100;
+    // How many lines to show. A short listing follows the next instruction.
+    in property <int> lines: ToolsState.code.length;
 
+    property <int> first: max(0, min(ToolsState.current-line - 1, ToolsState.code.length - self.lines));
+
+    vertical-stretch: 0;
     border-radius: Theme.card-radius;
     border-width: 1px;
     border-color: Theme.border;
@@ -75,9 +78,11 @@ export component Listing inherits Rectangle {
         alignment: start;
 
         for line[index] in ToolsState.code: Rectangle {
-            height: index < root.lines ? 21px : 0px;
+            property <bool> shown: index >= root.first && index < root.first + root.lines;
 
-            if index < root.lines: CodeRow {
+            height: self.shown ? 21px : 0px;
+
+            if self.shown: CodeRow {
                 line: line;
                 clicked => { ToolsState.toggle-breakpoint(line.address); }
             }

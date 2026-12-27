@@ -50,6 +50,8 @@ export global ToolsState {
     in property <[RegisterView]> registers;
     in property <[FlagView]> flags;
     in property <[CodeLine]> code;
+    // Place of the next instruction in the listing.
+    in property <int> current-line;
     // What the next instruction does.
     in property <string> note;
     // The bytes on the stack, the newest first.
