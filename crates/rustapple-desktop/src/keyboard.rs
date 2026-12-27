@@ -3,42 +3,63 @@
 use std::collections::VecDeque;
 
 use rustapple_core::host::{InputSource, InputState};
+use rustapple_core::rom::Model;
 use slint::platform::Key;
 
-/// Returns the Apple II code for a key press, or nothing if the Apple II Plus
-/// keyboard has no such key (REQ-UI-006).
+/// Returns the code for a key press, or nothing if the model's keyboard has no
+/// such key (REQ-UI-006).
 ///
 /// `text` is what Slint reports for the key, and `control` says whether the
 /// Control key is held down.
-pub fn translate(text: &str, control: bool) -> Option<u8> {
+pub fn translate(text: &str, control: bool, model: Model) -> Option<u8> {
     let mut characters = text.chars();
     let character = characters.next()?;
     // Input methods can deliver whole words, which are not key presses.
     if characters.next().is_some() {
         return None;
     }
-
-    if character == char::from(Key::Return) {
-        return Some(0x0D);
-    }
-    if character == char::from(Key::Escape) {
-        return Some(0x1B);
-    }
-    // The II Plus has no Backspace key. Its left arrow does that job and
-    // sends the same code.
-    if character == char::from(Key::LeftArrow) || character == char::from(Key::Backspace) {
-        return Some(0x08);
-    }
-    if character == char::from(Key::RightArrow) {
-        return Some(0x15);
+    if let Some(code) = translate_named_key(character, model) {
+        return Some(code);
     }
 
-    // The keyboard has capital letters only.
-    match u8::try_from(character.to_ascii_uppercase()).ok()? {
+    let code = u8::try_from(character).ok()?;
+    if control {
         // Control clears the upper bits, which turns A to Z into 1 to 26.
-        letter @ b'A'..=b'Z' if control => Some(letter & 0x1F),
-        code @ (b' '..=b'Z' | b']' | b'^') if !control => Some(code),
-        _ => None,
+        return code.is_ascii_alphabetic().then_some(code & 0x1F);
+    }
+    if model.is_iie() {
+        return matches!(code, b' '..=b'~').then_some(code);
+    }
+    // The older keyboards have capital letters only, and few symbols.
+    let code = code.to_ascii_uppercase();
+    matches!(code, b' '..=b'Z' | b']' | b'^').then_some(code)
+}
+
+/// Translates the keys that have a name instead of a character (REQ-UI-006).
+fn translate_named_key(character: char, model: Model) -> Option<u8> {
+    let is = |key: Key| character == char::from(key);
+    // Backspace has no counterpart. The left arrow does its job and sends the
+    // same code.
+    if is(Key::Return) {
+        Some(0x0D)
+    } else if is(Key::Escape) {
+        Some(0x1B)
+    } else if is(Key::LeftArrow) || is(Key::Backspace) {
+        Some(0x08)
+    } else if is(Key::RightArrow) {
+        Some(0x15)
+    } else if !model.is_iie() {
+        None
+    } else if is(Key::UpArrow) {
+        Some(0x0B)
+    } else if is(Key::DownArrow) {
+        Some(0x0A)
+    } else if is(Key::Tab) {
+        Some(0x09)
+    } else if is(Key::Delete) {
+        Some(0x7F)
+    } else {
+        None
     }
 }
 
@@ -83,9 +104,9 @@ mod tests {
     /// Checks letters, symbols and control codes (REQ-UI-006).
     #[test]
     fn printable_and_control_keys() {
-        assert_eq!(translate("a", false), Some(b'A'));
-        assert_eq!(translate("?", false), Some(b'?'));
-        assert_eq!(translate("c", true), Some(0x03));
+        assert_eq!(translate("a", false, Model::AppleIIPlus), Some(b'A'));
+        assert_eq!(translate("?", false, Model::AppleIIPlus), Some(b'?'));
+        assert_eq!(translate("c", true, Model::AppleIIPlus), Some(0x03));
     }
 
     /// Checks the keys that have names instead of characters (REQ-UI-006).
@@ -98,7 +119,10 @@ mod tests {
             (Key::LeftArrow, 0x08),
             (Key::RightArrow, 0x15),
         ] {
-            assert_eq!(translate(&char::from(key).to_string(), false), Some(code));
+            assert_eq!(
+                translate(&char::from(key).to_string(), false, Model::AppleIIPlus),
+                Some(code)
+            );
         }
     }
 
@@ -106,9 +130,12 @@ mod tests {
     #[test]
     fn missing_keys_are_ignored() {
         for text in ["", "{", "é", "ab"] {
-            assert_eq!(translate(text, false), None);
+            assert_eq!(translate(text, false, Model::AppleIIPlus), None);
         }
-        assert_eq!(translate(&char::from(Key::F1).to_string(), false), None);
+        assert_eq!(
+            translate(&char::from(Key::F1).to_string(), false, Model::AppleIIPlus),
+            None
+        );
     }
 
     /// Checks that keys arrive one per frame and in order (REQ-UI-006).
@@ -119,5 +146,19 @@ mod tests {
         queue.push(b'I');
         let keys: Vec<_> = (0..3).map(|_| queue.poll().key).collect();
         assert_eq!(keys, [Some(b'H'), Some(b'I'), None]);
+    }
+
+    /// Checks the keys that came with the Apple IIe (REQ-UI-006).
+    #[test]
+    fn iie_has_more_keys() {
+        for (text, code) in [
+            ("a".to_owned(), b'a'),
+            ("{".to_owned(), b'{'),
+            (char::from(Key::UpArrow).to_string(), 0x0B),
+            (char::from(Key::Tab).to_string(), 0x09),
+        ] {
+            assert_eq!(translate(&text, false, Model::AppleIIe), Some(code));
+        }
+        assert_eq!(translate("a", true, Model::AppleIIe), Some(0x01));
     }
 }

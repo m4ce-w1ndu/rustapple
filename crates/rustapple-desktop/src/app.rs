@@ -149,7 +149,7 @@ impl Session {
         if system || self.emulator.state() != RunState::Running {
             return false;
         }
-        match translate(text, control) {
+        match translate(text, control, self.emulator.model()) {
             Some(code) => {
                 self.keys.push(code);
                 true
