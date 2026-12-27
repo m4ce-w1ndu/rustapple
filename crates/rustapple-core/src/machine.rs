@@ -269,6 +269,26 @@ impl Machine {
         }
         video.present(&self.frame);
     }
+
+    /// Continues at a routine as if it had been called from the prompt
+    /// (REQ-DEBUG-004, REQ-UI-018).
+    ///
+    /// The return address leads to `$FF69`, where both Apple's ROMs and the
+    /// built-in one go back to their prompt. The program that was running is
+    /// not continued, because the routine is free to change all registers.
+    pub fn call(&mut self, address: u16) {
+        // RTS adds one to the address it finds on the stack.
+        const RETURN_ADDRESS: u16 = 0xFF69 - 1;
+        self.debugger.cancel();
+        self.cpu.sp = 0xFF;
+        self.cpu.status.decimal = false;
+        for byte in RETURN_ADDRESS.to_be_bytes() {
+            let stack = 0x0100 | u16::from(self.cpu.sp);
+            self.bus.poke(stack, byte);
+            self.cpu.sp = self.cpu.sp.wrapping_sub(1);
+        }
+        self.cpu.pc = address;
+    }
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@ mod font;
 pub mod host;
 pub mod input;
 pub mod instructions;
+pub mod lessons;
 pub mod machine;
 pub mod memory;
 pub mod regions;
