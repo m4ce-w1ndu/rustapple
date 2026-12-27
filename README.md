@@ -4,7 +4,7 @@
 
 RustApple II is an Apple II emulator written in Rust, with a user interface made in Slint. It targets Linux, Windows and macOS, and is laid out so that iOS and Android can follow.
 
-It emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with 48 KB to 1 MB of memory, floppy and hard disk controllers, colour graphics, 80 column text and sound. It comes with a BASIC of its own, so it works without any files. With Apple's ROMs it runs their BASIC and starts DOS 3.3. A debugger, a memory explorer and a workspace for learning 6502 assembly are built in. Disks can only be read for now. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
+It emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with 48 KB to 1 MB of memory, floppy and hard disk controllers, colour graphics, 80 column text and sound. It comes with a BASIC of its own, so it works without any files. With Apple's ROMs it runs their BASIC, DOS 3.3 and ProDOS, and programs can write to disks. A debugger, a memory explorer and a workspace for learning 6502 assembly are built in. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
 
 ## Building
 
@@ -16,6 +16,8 @@ cargo test --workspace
 ```
 
 A debug build works too, but uses several times as much processor time.
+
+`scripts/package.sh` builds the release packages for Linux and Windows on a Linux computer. It needs podman, cargo-xwin, cargo-about, LLVM and zip.
 
 ## Running
 
@@ -30,6 +32,8 @@ cargo run --release -p rustapple-desktop -- apple2plus.rom disk2.rom dos33.dsk
 ```
 
 Floppy disk images can be `.dsk`, `.do`, `.po` or `.nib` files, and hard disk images `.hdv`, `.po` or `.2mg` files in ProDOS order. Click a drive in the command bar to insert a disk, and the symbol beside its name to eject it. After changing the disk in drive 1, press Restart to start from it.
+
+When a program writes to a disk, a save button appears beside the disk's name. RustApple II asks before it takes away a disk with unsaved changes, and it never changes an image file without your permission. In the launcher you can choose to have changes saved by themselves instead, or to protect all disks. The Media menu creates blank disks, which DOS formats with `INIT HELLO`. Copy-protected tracks can only be saved to a `.nib` image.
 
 The View menu has the monitor type, the scaling and the dark appearance. The display normally fills the window at the 4:3 proportions of a monitor. Whole-number scaling makes every pixel exactly the same size instead.
 

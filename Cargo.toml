@@ -17,6 +17,10 @@ publish = false
 missing_docs = "warn"
 unsafe_code = "deny"
 
+# Names of functions are of no use to people who only run the program.
+[profile.release]
+strip = "symbols"
+
 # Tests run whole programs on the emulated machine, which is slow without
 # optimisation.
 [profile.test.package.rustapple-core]

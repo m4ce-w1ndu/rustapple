@@ -1,0 +1,8 @@
+# The system that the Linux package is built on (REQ-PLAT-005). An old one is
+# used on purpose, because the program needs at least the glibc version that it
+# was linked with.
+FROM docker.io/library/ubuntu:22.04
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        gcc libc6-dev pkg-config libasound2-dev libfontconfig-dev libxkbcommon-dev \
+    && rm -rf /var/lib/apt/lists/*

@@ -403,3 +403,9 @@ Status: implemented.
 All code, text, artwork and tables in the repository shall be written for this project. Other emulators may be consulted to learn how the hardware behaves, but nothing shall be copied from them. Everything the program shows on its own account, including the built-in ROM, shall carry RustApple II's own words and logo. What a user's ROM or disk prints is outside the project's control.
 
 Status: implemented. The repository and its history were compared with the reference emulator, and no shared text was found.
+
+### REQ-MAINT-006: Continuous integration
+
+Every change that reaches the main branch shall be built and tested on Linux, Windows and macOS, unless its author asks to skip that. Releases shall be built on a developer's computer.
+
+Status: partial. The workflow is in place but has not run yet.
