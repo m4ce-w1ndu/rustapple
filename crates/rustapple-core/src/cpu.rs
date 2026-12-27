@@ -315,6 +315,22 @@ impl Cpu {
             // BIT
             0x24 => self.bit(bus, Mode::ZeroPage),
             0x2C => self.bit(bus, Mode::Absolute),
+            // CMP
+            0xC9 => self.compare(bus, Mode::Immediate, self.a),
+            0xC5 => self.compare(bus, Mode::ZeroPage, self.a),
+            0xD5 => self.compare(bus, Mode::ZeroPageX, self.a),
+            0xCD => self.compare(bus, Mode::Absolute, self.a),
+            0xDD => self.compare(bus, Mode::AbsoluteX, self.a),
+            0xD9 => self.compare(bus, Mode::AbsoluteY, self.a),
+            0xC1 => self.compare(bus, Mode::IndexedIndirect, self.a),
+            0xD1 => self.compare(bus, Mode::IndirectIndexed, self.a),
+            // CPX and CPY
+            0xE0 => self.compare(bus, Mode::Immediate, self.x),
+            0xE4 => self.compare(bus, Mode::ZeroPage, self.x),
+            0xEC => self.compare(bus, Mode::Absolute, self.x),
+            0xC0 => self.compare(bus, Mode::Immediate, self.y),
+            0xC4 => self.compare(bus, Mode::ZeroPage, self.y),
+            0xCC => self.compare(bus, Mode::Absolute, self.y),
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });

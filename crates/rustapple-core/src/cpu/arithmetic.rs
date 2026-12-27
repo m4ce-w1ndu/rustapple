@@ -36,6 +36,16 @@ impl Cpu {
         self.status.overflow = value & 0x40 != 0;
         cycles
     }
+
+    /// Compares a register with memory: CMP, CPX and CPY (REQ-CORE-001).
+    ///
+    /// Carry means that the register is at least as large as the operand.
+    pub(super) fn compare(&mut self, bus: &mut impl Bus, mode: Mode, register: u8) -> u32 {
+        let (value, cycles) = self.load(bus, mode);
+        self.status.carry = register >= value;
+        self.status.set_zero_negative(register.wrapping_sub(value));
+        cycles
+    }
 }
 
 #[cfg(test)]
@@ -62,5 +72,25 @@ mod tests {
         assert_eq!(cpu.step(&mut bus), Ok(3));
         assert!(cpu.status.zero && cpu.status.negative && cpu.status.overflow);
         assert_eq!(cpu.a, 0x01);
+    }
+
+    /// Checks the flags for larger, equal and smaller registers
+    /// (REQ-CORE-001).
+    #[test]
+    fn compare_sets_flags() {
+        for (a, carry, zero, negative) in [
+            (0x41, true, false, false),
+            (0x40, true, true, false),
+            (0x3F, false, false, true),
+        ] {
+            let (mut cpu, mut bus) = prepare(&[0xC9, 0x40]);
+            cpu.a = a;
+            cpu.step(&mut bus).unwrap();
+            let status = cpu.status;
+            assert_eq!(
+                (status.carry, status.zero, status.negative),
+                (carry, zero, negative)
+            );
+        }
     }
 }
