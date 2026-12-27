@@ -55,11 +55,11 @@ export component MainWindow inherits Window {
     title: "RustApple II";
     icon: @image-url("../../../assets/logo.svg");
     background: Theme.window;
-    // At this size the display is an exact multiple in height, with a small
-    // margin around it.
-    preferred-width: 1100px;
+    // At this size the picture is exactly twice as high as its smallest form,
+    // and whole-number scaling reaches the same factor.
+    preferred-width: 1140px;
     preferred-height: 868px;
-    min-width: 900px;
+    min-width: 940px;
     min-height: 510px;
 
     // The toolbar never takes the focus, so all typing goes to the machine.
@@ -142,7 +142,7 @@ export component MainWindow inherits Window {
                 icon: @image-url("icons/monitor.svg");
                 text: root.monitor;
                 description: "Monitor type";
-                min-width: 88px;
+                min-width: 94px;
                 clicked => { root.next-monitor(); }
             }
 
@@ -150,7 +150,7 @@ export component MainWindow inherits Window {
                 icon: @image-url("icons/scale.svg");
                 text: root.integer-scaling ? "Integer" : "4:3";
                 description: "Display scaling";
-                min-width: 88px;
+                min-width: 94px;
                 clicked => { root.integer-scaling = !root.integer-scaling; }
             }
 

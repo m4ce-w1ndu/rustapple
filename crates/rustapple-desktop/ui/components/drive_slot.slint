@@ -13,7 +13,10 @@ export component DriveSlot inherits Rectangle {
 
     property <bool> loaded: root.disk != "";
 
-    width: 178px;
+    // Gives way first when the window is narrow. The disk's name is cut short.
+    min-width: 110px;
+    preferred-width: 178px;
+    max-width: 178px;
     height: Theme.control-height;
     border-radius: Theme.radius;
     border-width: 1px;

@@ -14,7 +14,8 @@ export component IconButton inherits Rectangle {
     callback clicked();
 
     height: Theme.control-height;
-    min-width: Theme.control-height;
+    // Never narrower than its contents, even in a crowded toolbar.
+    min-width: max(Theme.control-height, contents.min-width);
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: Theme.radius;
@@ -31,7 +32,7 @@ export component IconButton inherits Rectangle {
     accessible-checked: root.checked;
     accessible-action-default => { touch.clicked(); }
 
-    HorizontalLayout {
+    contents := HorizontalLayout {
         padding-left: 8px;
         padding-right: root.text == "" ? 8px : 12px;
         spacing: 7px;
