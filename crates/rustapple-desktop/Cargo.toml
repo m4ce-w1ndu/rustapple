@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cpal = "0.18"
 rfd = "0.18"
 rustapple-core = { path = "../rustapple-core" }
 

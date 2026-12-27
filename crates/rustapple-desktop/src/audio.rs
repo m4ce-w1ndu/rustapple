@@ -1,7 +1,10 @@
 //! Sound output.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{Device, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rustapple_core::host::AudioOutput;
 
 /// Samples on their way from the emulator to the sound device (REQ-UI-008).
@@ -74,13 +77,105 @@ impl SampleQueue {
     }
 }
 
-/// An audio output that plays nothing.
-#[derive(Debug, Default)]
-pub struct SilentAudio;
+/// The system's default sound device, or silence if it cannot be used
+/// (REQ-UI-008).
+pub struct Sound {
+    queue: Arc<Mutex<SampleQueue>>,
+    sample_rate: u32,
+    /// The open connection to the device. Sound stops when it is dropped.
+    stream: Option<Stream>,
+}
 
-impl AudioOutput for SilentAudio {
-    /// Discards the samples (REQ-PLAT-004).
-    fn queue_samples(&mut self, _samples: &[f32]) {}
+impl Sound {
+    /// Samples per second when there is no device to ask.
+    const DEFAULT_RATE: u32 = 44_100;
+
+    /// Opens the default device and starts playing (REQ-UI-008).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no device or it cannot be opened.
+    pub fn open() -> Result<Self, cpal::Error> {
+        let device = cpal::default_host()
+            .default_output_device()
+            .ok_or(ErrorKind::DeviceNotAvailable)?;
+        let supported = device.default_output_config()?;
+        let format = supported.sample_format();
+        let config: StreamConfig = supported.into();
+        let sample_rate = config.sample_rate;
+        let queue = Arc::new(Mutex::new(SampleQueue::new(sample_rate)));
+
+        let stream = match format {
+            SampleFormat::F32 => open_stream::<f32>(&device, config, &queue),
+            SampleFormat::I16 => open_stream::<i16>(&device, config, &queue),
+            SampleFormat::U16 => open_stream::<u16>(&device, config, &queue),
+            SampleFormat::I32 => open_stream::<i32>(&device, config, &queue),
+            _ => Err(ErrorKind::UnsupportedConfig.into()),
+        }?;
+        stream.play()?;
+        Ok(Self {
+            queue,
+            sample_rate,
+            stream: Some(stream),
+        })
+    }
+
+    /// Creates an output that plays nothing (REQ-UI-008).
+    ///
+    /// The emulator works without sound, so a missing device is no reason to
+    /// stop.
+    pub fn silent() -> Self {
+        Self {
+            queue: Arc::new(Mutex::new(SampleQueue::new(Self::DEFAULT_RATE))),
+            sample_rate: Self::DEFAULT_RATE,
+            stream: None,
+        }
+    }
+
+    /// Returns the rate at which the machine should make samples
+    /// (REQ-CORE-011, REQ-UI-008).
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+}
+
+impl AudioOutput for Sound {
+    /// Hands the samples to the device's thread (REQ-PLAT-004, REQ-UI-008).
+    fn queue_samples(&mut self, samples: &[f32]) {
+        if self.stream.is_some() {
+            // The queue stays usable even if the other thread has panicked.
+            self.queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(samples);
+        }
+    }
+}
+
+/// Connects the queue to a device that takes samples of type `T`
+/// (REQ-UI-008).
+///
+/// The device calls back on its own thread. The lock is held only while one
+/// side copies a few hundred samples, so neither waits for long.
+fn open_stream<T: SizedSample + FromSample<f32>>(
+    device: &Device,
+    config: StreamConfig,
+    queue: &Arc<Mutex<SampleQueue>>,
+) -> Result<Stream, cpal::Error> {
+    let channels = usize::from(config.channels);
+    let queue = Arc::clone(queue);
+    device.build_output_stream(
+        config,
+        move |output: &mut [T], _| {
+            let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+            // The machine has one speaker, so every channel gets the same.
+            for frame in output.chunks_mut(channels) {
+                frame.fill(T::from_sample(queue.next_sample()));
+            }
+        },
+        |error| eprintln!("sound device: {error}"),
+        None,
+    )
 }
 
 #[cfg(test)]

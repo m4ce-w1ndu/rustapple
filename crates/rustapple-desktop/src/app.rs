@@ -9,7 +9,7 @@ use rfd::AsyncFileDialog;
 use rustapple_core::machine::MachineConfig;
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
-use crate::audio::SilentAudio;
+use crate::audio::Sound;
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
 use crate::keyboard::{KeyQueue, translate};
@@ -43,18 +43,22 @@ struct Session {
     pacer: FramePacer,
     keys: KeyQueue,
     display: FrameImage,
-    audio: SilentAudio,
+    audio: Sound,
 }
 
 impl Session {
-    /// Creates a session with a running machine (REQ-UI-003).
-    fn new() -> Self {
+    /// Creates a session with a running machine (REQ-UI-003, REQ-UI-008).
+    fn new(audio: Sound) -> Self {
+        let config = MachineConfig {
+            sample_rate: audio.sample_rate(),
+            ..MachineConfig::default()
+        };
         Self {
-            emulator: Emulator::with_diagnostic_rom(MachineConfig::default()),
+            emulator: Emulator::with_diagnostic_rom(config),
             pacer: FramePacer::default(),
             keys: KeyQueue::default(),
             display: FrameImage::default(),
-            audio: SilentAudio,
+            audio,
         }
     }
 
@@ -217,9 +221,16 @@ fn choose_file(
 /// Returns an error if the system cannot open a window.
 pub fn run() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
-    let session = Rc::new(RefCell::new(Session::new()));
+    let (audio, sound_error) = match Sound::open() {
+        Ok(audio) => (audio, None),
+        Err(error) => (Sound::silent(), Some(error)),
+    };
+    let session = Rc::new(RefCell::new(Session::new(audio)));
 
     session.borrow().show_state(&window);
+    if let Some(error) = sound_error {
+        window.set_status(slint::format!("Running without sound: {error}"));
+    }
     session
         .borrow_mut()
         .load_arguments(&window, std::env::args_os().skip(1).map(PathBuf::from));
