@@ -18,6 +18,7 @@ pub mod host;
 pub mod input;
 pub mod machine;
 pub mod memory;
+pub mod rom;
 pub mod speaker;
 pub mod timing;
 pub mod video;
