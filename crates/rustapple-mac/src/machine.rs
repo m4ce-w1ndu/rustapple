@@ -196,4 +196,28 @@ mod tests {
         assert_eq!(machine.bus.read_byte(0x12_0000), 0xA5);
         assert_eq!(machine.bus.clock.seconds, 101);
     }
+
+    /// Checks that the pointer is only moved once the system has prepared it
+    /// (REQ-MAC-009).
+    #[test]
+    fn pointer_waits_for_the_system() {
+        let mut machine = Machine::new(MachineConfig::default(), test_rom(PROGRAM));
+        assert!(!machine.bus.point_at(300, 20));
+        for _ in 0..4 {
+            machine.run_frame();
+        }
+        assert!(!machine.bus.point_at(300, 20));
+        for (address, value) in [(0x824, 0x003F), (0x826, 0xA700), (0x8CE, 0x00FF)] {
+            machine.bus.write_word(address, value);
+        }
+        assert!(machine.bus.point_at(300, 20));
+        for address in [0x828, 0x82C] {
+            assert_eq!(machine.bus.read_word(address), 20);
+            assert_eq!(machine.bus.read_word(address + 2), 300);
+        }
+        assert_eq!(machine.bus.read_byte(0x8CE), 0xFF);
+        // While the pointer is being drawn it has to stay where it is.
+        machine.bus.write_byte(0x8CD, 1);
+        assert!(!machine.bus.point_at(0, 0));
+    }
 }

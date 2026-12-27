@@ -15,7 +15,7 @@ pub const LINES_PER_FRAME: u32 = 370;
 pub const CYCLES_PER_SECOND: u32 = 7_833_600;
 
 /// How far the picture starts below the end of memory.
-const MAIN_SCREEN: usize = 0x5900;
+pub(crate) const MAIN_SCREEN: usize = 0x5900;
 /// How far below the main picture the second one is.
 const SECOND_SCREEN: usize = 0x8000;
 

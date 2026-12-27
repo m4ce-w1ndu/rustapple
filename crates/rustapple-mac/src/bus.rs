@@ -8,6 +8,7 @@ use crate::mouse::Mouse;
 use crate::rom::{ROM_SIZE, Rom};
 use crate::serial::Serial;
 use crate::via::{Effect, PORT_A, PORT_B, Via, interrupt};
+use crate::video::MAIN_SCREEN;
 
 /// The interface adapter runs ten times slower than the processor.
 const CYCLES_PER_TICK: u32 = 10;
@@ -22,6 +23,20 @@ mod line_a {
 
 /// The line of port B that turns the sound off.
 const SOUND_OFF: u8 = 0x80;
+
+/// Where the system software keeps what it knows about the pointer.
+mod low_memory {
+    /// The address of the picture, which is set together with the pointer.
+    pub const SCREEN: usize = 0x824;
+    /// The position before and after the speed of the mouse is applied.
+    pub const POSITIONS: [usize; 2] = [0x828, 0x82C];
+    /// Set while the pointer is being drawn.
+    pub const IS_BUSY: usize = 0x8CD;
+    /// Asks for the pointer to be drawn at its new place.
+    pub const HAS_MOVED: usize = 0x8CE;
+    /// Whether the pointer follows the mouse.
+    pub const FOLLOWS_MOUSE: usize = 0x8CF;
+}
 
 /// The sizes of memory that a Macintosh Plus can have, in megabytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -150,6 +165,32 @@ impl SystemBus {
         let steps = self.mouse.step();
         self.serial.set_carriers(steps);
         self.follow_ports();
+    }
+
+    /// Moves the pointer to a place on the screen and says whether that was
+    /// possible (REQ-MAC-009).
+    ///
+    /// The pointer of the host can enter and leave the picture anywhere, but the
+    /// real mouse can only report steps, and the system changes their length with
+    /// the speed. So this tells the system the position directly. It fails until
+    /// the system has prepared its pointer. Writing earlier could disturb the
+    /// memory test.
+    pub fn point_at(&mut self, x: u16, y: u16) -> bool {
+        use low_memory::{FOLLOWS_MOUSE, HAS_MOVED, IS_BUSY, POSITIONS, SCREEN};
+        let screen = (self.ram.len() - MAIN_SCREEN) as u32;
+        let has_overlay = self.via.lines(PORT_A) & line_a::OVERLAY != 0;
+        if has_overlay || self.ram[SCREEN..SCREEN + 4] != screen.to_be_bytes() {
+            return false;
+        }
+        if self.ram[IS_BUSY] != 0 {
+            return false;
+        }
+        for position in POSITIONS {
+            self.ram[position..position + 2].copy_from_slice(&y.to_be_bytes());
+            self.ram[position + 2..position + 4].copy_from_slice(&x.to_be_bytes());
+        }
+        self.ram[HAS_MOVED] = self.ram[FOLLOWS_MOUSE];
+        true
     }
 
     /// Lets a second pass on the clock (REQ-MAC-006).
