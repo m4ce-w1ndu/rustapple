@@ -12,31 +12,31 @@ Every entry ends with a status. *Implemented* means the behaviour exists and is 
 
 The core shall emulate the NMOS 6502 used by the Apple II and II Plus, and the 65C02 used by the enhanced Apple IIe. The variant is chosen when the machine is created. Where the two chips differ, the code shall make the difference explicit.
 
-Status: planned.
+Status: partial. Both variants can be selected and differ in their reset behaviour. Only NOP, INX, BNE, LDA immediate and absolute, LDX immediate, STA absolute and JMP absolute are supported so far.
 
 ### REQ-CORE-002: Cycle accounting
 
 Every instruction shall report how many clock cycles it took, including the extra cycles for taken branches and page crossings. Video, sound and disk timing all derive from this count.
 
-Status: planned.
+Status: implemented for the supported instructions.
 
 ### REQ-CORE-003: Reset
 
 A reset shall load the program counter from the vector at `$FFFC`, disable maskable interrupts and leave RAM untouched, as pressing Reset does on the real machine.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-CORE-004: Memory map
 
 The processor shall see RAM from `$0000` to `$BFFF`, input and output from `$C000` to `$CFFF`, and ROM from `$D000` to `$FFFF`. Writes to ROM shall have no effect.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-CORE-005: System ROM
 
 The host shall supply the system ROM as bytes. The core shall reject an image of the wrong size with a clear error and shall never look for files itself.
 
-Status: planned.
+Status: implemented in the core. The desktop frontend always uses the built-in diagnostic ROM and cannot load another yet.
 
 ### REQ-CORE-006: Banked memory
 
@@ -48,37 +48,37 @@ Status: planned.
 
 Reading or writing a soft switch address shall change the machine state as the hardware does. The display switches at `$C050` to `$C057` respond to reads as well as writes.
 
-Status: planned.
+Status: partial. The keyboard strobe, speaker and display switches work. The display switches are recorded but do not affect the picture yet, and the Apple IIe switches are missing.
 
 ### REQ-CORE-008: Frame loop
 
 The core shall run in steps of one NTSC video frame, which is 262 lines of 65 cycles, or 17,030 cycles. An instruction may run past the end of a frame, and the excess shall be taken from the next one so that the average speed stays exact. The core shall not read a clock or sleep. The same inputs shall always give the same result.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-CORE-009: Keyboard
 
 A key press shall latch its ASCII code at `$C000` with bit 7 set. Any access to the `$C010` range shall clear bit 7 and leave the code in place.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-CORE-010: Joystick
 
 The core shall accept three push buttons, read at `$C061` to `$C063`, and four paddle positions, timed through `$C070` and `$C064` to `$C067`.
 
-Status: planned.
+Status: partial. The buttons can be read, but no frontend sets them. Paddle timing is missing.
 
 ### REQ-CORE-011: Speaker
 
 Any access to the `$C030` range shall flip the speaker. The core shall turn those flips into audio samples at a rate chosen by the host, and shall limit how many samples it holds if the host stops collecting them.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-CORE-012: Fault reporting
 
 If the processor meets an opcode the emulator does not support, the core shall stop at that instruction and return an error with the opcode and its address. It shall not panic or skip the instruction silently.
 
-Status: planned.
+Status: implemented.
 
 ## Video
 
@@ -86,13 +86,13 @@ Status: planned.
 
 The core shall produce frames of 560 by 192 pixels in RGBA order with 8 bits per channel. This width holds double hi-res and 80 column text without loss, and a 280 pixel mode simply doubles each pixel.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-VIDEO-002: Test pattern
 
 The core shall be able to draw a test pattern that shows colour, sharpness and motion, so that a frontend can be checked without a ROM.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-VIDEO-003: Apple II display modes
 
@@ -106,13 +106,13 @@ Status: planned.
 
 The core shall accept 140K sector images in DOS order (`.dsk`, `.do`) and ProDOS order (`.po`), and nibble images (`.nib`). It shall check the size of an image before accepting it. The host reads the file and passes in the bytes.
 
-Status: planned.
+Status: implemented. The size is the only thing checked, because these formats have no header.
 
 ### REQ-DISK-002: Drives
 
 The machine shall have two drives. Each can hold one image, which can be inserted, replaced and ejected while the machine is running.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-DISK-003: Disk II controller
 
@@ -132,49 +132,49 @@ Status: planned.
 
 The user interface shall be built with Slint. The main window shall show the emulated display, a row of controls and a status line.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-002: Sharp scaling
 
 The display shall be scaled with nearest-neighbour filtering by whole multiples, and drawn at twice the height of the framebuffer so that the picture has the proportions of a real monitor.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-003: Run, pause and reset
 
 The user shall be able to run, pause and reset the machine from the main window.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-004: Loading a disk
 
 The user shall be able to pick a disk image with the system's file dialog and insert it into a drive.
 
-Status: planned.
+Status: planned. The button exists and says that loading is not available.
 
 ### REQ-UI-005: Status and errors
 
 The window shall say whether the machine is running, and shall show any fault in words that the user can act on.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-006: Host keyboard
 
 Host key presses shall be translated to the codes an Apple II Plus keyboard produces, including the Control key, Return, Escape and the left and right arrows.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-007: Speed
 
 The frontend shall run the machine at its original speed whatever the host's refresh rate. After a long stall it shall drop the missed time instead of rushing to catch up.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-008: Sound
 
 The frontend shall play the speaker samples on the host's default audio device.
 
-Status: planned.
+Status: planned. The samples reach the frontend, which discards them.
 
 ## Platforms
 
@@ -182,25 +182,25 @@ Status: planned.
 
 The core crate shall not depend on a user interface toolkit, an operating system API, the file system, the network or a clock.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-PLAT-002: Desktop systems
 
 The desktop frontend shall build and run on Linux, Windows and macOS from the same source.
 
-Status: planned.
+Status: partial. The program has been run on Linux. It passes the compiler's checks for Windows but has not been run there, and macOS has not been tried.
 
 ### REQ-PLAT-003: Mobile systems
 
 It shall be possible to add iOS and Android frontends without changing the core, and to share Slint components with the desktop frontend.
 
-Status: planned.
+Status: partial. The core passes the compiler's checks for iOS and Android. No mobile frontend exists.
 
 ### REQ-PLAT-004: Host interface
 
 Input, video and audio shall cross the boundary between core and frontend through small traits defined by the core, so that each frontend can supply its own implementation.
 
-Status: planned.
+Status: implemented.
 
 ## Maintainability
 
@@ -208,22 +208,22 @@ Status: planned.
 
 Every function shall have a doc comment that explains it and names the requirements it serves.
 
-Status: planned.
+Status: implemented. The compiler checks that public items are documented. Requirement IDs are checked in review.
 
 ### REQ-MAINT-002: Tests
 
 Core behaviour shall be covered by unit tests that need no window, sound device, ROM or disk image.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-MAINT-003: Safe Rust
 
 The project's own code shall not use `unsafe`. The build shall enforce this.
 
-Status: planned.
+Status: implemented. The one exception is the code that Slint generates.
 
 ### REQ-MAINT-004: No copyrighted software
 
 The repository shall not contain Apple ROMs or commercial disk images. Anything the tests need shall be written for this project.
 
-Status: planned.
+Status: implemented.
