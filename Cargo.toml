@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rustapple-core", "crates/rustapple-desktop"]
+members = ["crates/rustapple-core", "crates/rustapple-mac", "crates/rustapple-desktop"]
 resolver = "3"
 
 [workspace.package]
@@ -23,5 +23,8 @@ strip = "symbols"
 
 # Tests run whole programs on the emulated machine, which is slow without
 # optimisation.
+[profile.test.package.rustapple-mac]
+opt-level = 2
+
 [profile.test.package.rustapple-core]
 opt-level = 2

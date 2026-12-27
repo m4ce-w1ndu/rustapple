@@ -1,0 +1,11 @@
+[package]
+name = "rustapple-mac"
+description = "Platform-independent emulation core for 68k Macintosh computers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
