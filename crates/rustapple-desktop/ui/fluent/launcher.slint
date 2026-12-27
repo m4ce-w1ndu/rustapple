@@ -252,7 +252,7 @@ export component Launcher inherits Rectangle {
                         SettingRow {
                             icon: @image-url("../icons/monitor.svg");
                             title: "Computer";
-                            note: LauncherState.macintosh ? "Black and white, with a mouse. It cannot use disks yet."
+                            note: LauncherState.macintosh ? "Black and white, with a mouse. Runs System 7 and older."
                                 : "The II Plus and the IIe, with BASIC built in.";
 
                             Segments {
@@ -332,7 +332,7 @@ export component Launcher inherits Rectangle {
                             }
                         }
 
-                        if !LauncherState.macintosh && LauncherState.start != 0: SettingRow {
+                        if LauncherState.macintosh || LauncherState.start != 0: SettingRow {
                             icon: @image-url("../icons/save.svg");
                             title: "When a program writes to a disk";
                             note: LauncherState.disk-changes == 0 ? "Ask before the image file is changed"

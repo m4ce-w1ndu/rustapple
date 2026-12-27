@@ -115,7 +115,7 @@ export component MainWindow inherits Window {
 
                 MenuItem {
                     title: "Eject";
-                    enabled: drive.disk != "";
+                    enabled: drive.disk != "" && drive.can-eject;
                     activated => { MachineState.eject-disk(index); }
                 }
             }
@@ -125,7 +125,7 @@ export component MainWindow inherits Window {
             MenuItem {
                 title: "Save All Changes";
                 shortcut: @keys(F4);
-                enabled: !LauncherState.visible && !MachineState.macintosh;
+                enabled: !LauncherState.visible;
                 activated => { MachineState.save-all(); }
             }
 

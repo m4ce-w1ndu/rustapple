@@ -1,5 +1,6 @@
 //! The Macintosh together with its run state, independent of the window.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::Path;
@@ -9,12 +10,15 @@ use chrono::Local;
 use rustapple_core::host::AudioOutput;
 use rustapple_mac::bus::MemorySize;
 use rustapple_mac::cpu::Activity;
+use rustapple_mac::floppy::Floppy;
 use rustapple_mac::keyboard::Keyboard;
 use rustapple_mac::machine::{Machine, MachineConfig};
 use rustapple_mac::rom::{ROM_SIZE, Rom};
+use rustapple_mac::scsi::HardDisk;
 use rustapple_mac::video::{CYCLES_PER_LINE, CYCLES_PER_SECOND, LINES_PER_FRAME};
 use slint::platform::Key;
 
+use crate::disks::{DiskHost, DiskStatus, FLOPPY_DRIVES};
 use crate::display::FrameImage;
 use crate::launch::file_name;
 
@@ -59,6 +63,52 @@ pub fn read_rom(path: &Path) -> Result<Rom, String> {
     let data =
         fs::read(path).map_err(|error| explain(format!("it could not be read ({error})")))?;
     Rom::from_image(data).map_err(|error| explain(error.to_string()))
+}
+
+/// The largest hard disk that fits in memory without trouble. The file system of
+/// the Macintosh Plus ends at 2 GB anyway.
+const MAX_DISK_SIZE: u64 = 1 << 31;
+
+/// A disk for the Macintosh (REQ-MAC-012, REQ-MAC-013).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MacDisk {
+    /// A floppy disk.
+    Floppy(Floppy),
+    /// A hard disk for the SCSI port.
+    HardDisk(HardDisk),
+}
+
+/// Reads the image of a floppy or hard disk (REQ-MAC-012, REQ-MAC-013).
+///
+/// The names of such files say little, so the size and the contents decide.
+///
+/// # Errors
+///
+/// Returns an explanation if the file cannot be used.
+pub fn read_disk(path: &Path) -> Result<MacDisk, String> {
+    let explain = |problem: String| format!("Cannot use {}: {problem}.", file_name(path));
+    let unreadable = |error| explain(format!("it could not be read ({error})"));
+    let metadata = fs::metadata(path).map_err(unreadable)?;
+    if metadata.len() > MAX_DISK_SIZE {
+        return Err(explain("it is larger than 2 GB".to_owned()));
+    }
+    // A file that must not be changed behaves like a locked disk.
+    let is_protected = metadata.permissions().readonly();
+    let data = fs::read(path).map_err(unreadable)?;
+    if data.starts_with(b"ER") {
+        let mut disk = HardDisk::from_image(data).map_err(|error| explain(error.to_string()))?;
+        disk.is_protected = is_protected;
+        return Ok(MacDisk::HardDisk(disk));
+    }
+    let mut disk = Floppy::from_image(data).map_err(|_| {
+        explain(
+            "it is neither a floppy disk with 400 or 800 KB nor a complete hard disk \
+             with a driver"
+                .to_owned(),
+        )
+    })?;
+    disk.is_protected = is_protected;
+    Ok(MacDisk::Floppy(disk))
 }
 
 /// Returns the local time as the Macintosh counts it (REQ-MAC-006).
@@ -152,12 +202,112 @@ impl Macintosh {
     /// The settings have a battery and stay as they are.
     pub fn restart(&mut self) {
         let settings = self.machine.bus.clock.memory;
+        let disks = std::mem::take(&mut self.machine.bus.scsi.disks);
+        let floppies = [0, 1].map(|drive| self.take_floppy(drive));
         *self = Self::new(
             self.config.memory,
             self.config.sample_rate,
             self.rom.clone(),
         );
         self.machine.bus.clock.memory = settings;
+        self.machine.bus.scsi.disks = disks;
+        for (drive, floppy) in floppies.into_iter().enumerate() {
+            if let Some(floppy) = floppy {
+                self.machine.bus.iwm.drives[drive].insert(floppy);
+            }
+        }
+    }
+
+    /// Takes a floppy disk out, wherever it is (REQ-MAC-012).
+    fn take_floppy(&mut self, drive: usize) -> Option<Floppy> {
+        let drive = &mut self.machine.bus.iwm.drives[drive];
+        drive.eject();
+        drive.take_ejected()
+    }
+
+    /// Puts a disk in a drive and returns the drive's number (REQ-MAC-012,
+    /// REQ-MAC-013).
+    ///
+    /// `unit` is 0 or 1 for the first or second drive of its kind.
+    ///
+    /// # Errors
+    ///
+    /// Returns an explanation if the drive has a disk. The Macintosh does not
+    /// expect a disk to vanish, so only its own programs can eject it.
+    pub fn insert(&mut self, disk: MacDisk, unit: usize) -> Result<usize, String> {
+        let bus = &mut self.machine.bus;
+        match disk {
+            MacDisk::Floppy(floppy) => {
+                if bus.iwm.drives[unit].disk().is_some() {
+                    return Err("Eject the disk in the Macintosh first, for example by \
+                         dragging it to the Trash."
+                        .to_owned());
+                }
+                bus.iwm.drives[unit].insert(floppy);
+                Ok(unit)
+            }
+            MacDisk::HardDisk(disk) => {
+                if bus.scsi.disks[unit].is_some() {
+                    return Err("Another hard disk is connected there. Change it in the \
+                         launcher."
+                        .to_owned());
+                }
+                bus.scsi.disks[unit] = Some(disk);
+                Ok(FLOPPY_DRIVES + unit)
+            }
+        }
+    }
+
+    /// Returns a drive whose disk the Macintosh has ejected (REQ-MAC-012).
+    ///
+    /// The disk stays available for saving until [`Macintosh::remove_ejected`]
+    /// or [`Macintosh::put_back`] is called.
+    pub fn ejected_drive(&mut self) -> Option<usize> {
+        let drives = &mut self.machine.bus.iwm.drives;
+        drives
+            .iter_mut()
+            .position(|drive| drive.ejected_mut().is_some())
+    }
+
+    /// Forgets an ejected disk (REQ-MAC-012).
+    pub fn remove_ejected(&mut self, drive: usize) {
+        self.machine.bus.iwm.drives[drive].take_ejected();
+    }
+
+    /// Puts an ejected disk back into its drive (REQ-DISK-004, REQ-MAC-012).
+    pub fn put_back(&mut self, drive: usize) {
+        let drive = &mut self.machine.bus.iwm.drives[drive];
+        if let Some(disk) = drive.take_ejected() {
+            drive.insert(disk);
+        }
+    }
+
+    /// Returns a floppy disk that is in a drive or was just ejected
+    /// (REQ-DISK-004, REQ-MAC-012).
+    fn floppy_mut(&mut self, drive: usize) -> Option<&mut Floppy> {
+        let drive = &mut self.machine.bus.iwm.drives[drive];
+        if drive.disk().is_some() {
+            drive.disk_mut()
+        } else {
+            drive.ejected_mut()
+        }
+    }
+
+    /// Returns a hard disk (REQ-DISK-004, REQ-MAC-013).
+    fn hard_disk_mut(&mut self, unit: usize) -> Option<&mut HardDisk> {
+        self.machine.bus.scsi.disks[unit].as_mut()
+    }
+
+    /// Returns the two marks of a disk (REQ-DISK-004).
+    fn marks(&mut self, drive: usize) -> Option<(&mut bool, &mut bool)> {
+        match drive.checked_sub(FLOPPY_DRIVES) {
+            Some(unit) => self
+                .hard_disk_mut(unit)
+                .map(|disk| (&mut disk.is_changed, &mut disk.is_protected)),
+            None => self
+                .floppy_mut(drive)
+                .map(|disk| (&mut disk.is_changed, &mut disk.is_protected)),
+        }
     }
 
     /// Makes one picture and its sound if the machine is running
@@ -222,6 +372,58 @@ impl Macintosh {
     pub fn release_all(&mut self) {
         self.keys.release_all(&mut self.machine.bus.keyboard);
         self.button.push_back(false);
+    }
+}
+
+impl DiskHost for Macintosh {
+    /// Reads the marks of a disk (REQ-DISK-004, REQ-UI-005).
+    fn disk_status(&mut self, drive: usize) -> DiskStatus {
+        self.marks(drive)
+            .map(|(is_changed, is_protected)| DiskStatus {
+                is_changed: *is_changed,
+                is_protected: *is_protected,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Locks a disk or opens it (REQ-DISK-004).
+    fn set_protected(&mut self, drive: usize, protected: bool) {
+        if let Some((_, is_protected)) = self.marks(drive) {
+            *is_protected = protected;
+        }
+    }
+
+    /// Returns the image in the format of the file (REQ-DISK-004).
+    fn disk_contents(&mut self, drive: usize) -> Option<Cow<'_, [u8]>> {
+        match drive.checked_sub(FLOPPY_DRIVES) {
+            Some(unit) => self
+                .hard_disk_mut(unit)
+                .map(|disk| Cow::Borrowed(disk.to_image())),
+            None => self
+                .floppy_mut(drive)
+                .map(|disk| Cow::Owned(disk.to_image())),
+        }
+    }
+
+    /// Clears the mark of a disk (REQ-DISK-004).
+    fn mark_saved(&mut self, drive: usize) {
+        if let Some((is_changed, _)) = self.marks(drive) {
+            *is_changed = false;
+        }
+    }
+
+    /// Returns the count of a hard disk (REQ-DISK-004).
+    fn changes(&mut self, drive: usize) -> u64 {
+        drive
+            .checked_sub(FLOPPY_DRIVES)
+            .and_then(|unit| self.hard_disk_mut(unit))
+            .map_or(0, |disk| disk.changes())
+    }
+
+    /// Returns the drive that is turning (REQ-DISK-004, REQ-UI-005).
+    fn active_drive(&self) -> Option<usize> {
+        let drives = &self.machine.bus.iwm.drives;
+        drives.iter().position(|drive| drive.is_turning())
     }
 }
 
@@ -446,6 +648,35 @@ pub(crate) mod tests {
         mac.restart();
         assert_eq!((mac.cycles(), mac.machine.bus.clock.memory[7]), (0, 9));
         assert!(mac.is_running());
+    }
+
+    /// Checks that disks stay through a restart, that a full drive refuses
+    /// another disk, and that an ejected one can be saved or put back
+    /// (REQ-DISK-004, REQ-MAC-012, REQ-MAC-013).
+    #[test]
+    fn disks_are_kept_until_they_are_saved() {
+        let rom = Rom::from_image(looping_rom()).unwrap();
+        let mut mac = Macintosh::new(MemorySize::One, 44_100, rom);
+        let floppy = || MacDisk::Floppy(Floppy::from_image(vec![1; 819_200]).unwrap());
+        assert_eq!(mac.insert(floppy(), 1), Ok(1));
+        assert!(mac.insert(floppy(), 1).unwrap_err().contains("Trash"));
+        let mut image = vec![0; 1024];
+        image[..2].copy_from_slice(b"ER");
+        let hard_disk = HardDisk::from_image(image).unwrap();
+        assert_eq!(mac.insert(MacDisk::HardDisk(hard_disk), 0), Ok(2));
+        mac.set_protected(2, true);
+        mac.restart();
+        assert!(mac.disk_status(2).is_protected);
+        assert_eq!(mac.ejected_drive(), None);
+
+        mac.machine.bus.iwm.drives[1].eject();
+        assert_eq!(mac.ejected_drive(), Some(1));
+        assert_eq!(mac.disk_contents(1).unwrap().len(), 819_200);
+        mac.put_back(1);
+        assert_eq!(mac.ejected_drive(), None);
+        mac.machine.bus.iwm.drives[1].eject();
+        mac.remove_ejected(1);
+        assert!(mac.disk_contents(1).is_none());
     }
 
     /// Checks that even a very short click is held for some pictures

@@ -1,12 +1,12 @@
 //! Keeps the files of the inserted disks and saves changes to them.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use rustapple_core::disk::DiskFormat;
 
-use crate::emulator::Emulator;
 use crate::launch::{file_name, is_same_file};
 use crate::profile::DiskChanges;
 
@@ -37,6 +37,37 @@ pub struct DiskStatus {
     pub is_protected: bool,
 }
 
+/// A machine whose disks can be saved (REQ-DISK-004, REQ-UI-020).
+///
+/// Drives are counted from 0, with the hard disks behind the floppy drives. An
+/// empty drive has nothing to save, so none of the functions fail.
+pub trait DiskHost {
+    /// Returns what the window shows about a disk (REQ-DISK-004, REQ-UI-005).
+    fn disk_status(&mut self, drive: usize) -> DiskStatus;
+
+    /// Allows or forbids writing to a disk (REQ-DISK-004).
+    fn set_protected(&mut self, drive: usize, protected: bool);
+
+    /// Returns the contents of the image file (REQ-DISK-004).
+    fn disk_contents(&mut self, drive: usize) -> Option<Cow<'_, [u8]>>;
+
+    /// Notes that the file has the same contents as the disk (REQ-DISK-004).
+    fn mark_saved(&mut self, drive: usize);
+
+    /// Returns a number that grows while a hard disk is written to
+    /// (REQ-DISK-004).
+    fn changes(&mut self, drive: usize) -> u64;
+
+    /// Returns the floppy drive that is turning (REQ-UI-005).
+    fn active_drive(&self) -> Option<usize>;
+
+    /// Says whether something on the disk does not fit in its file
+    /// (REQ-DISK-004).
+    fn has_lost_data(&mut self, _drive: usize) -> bool {
+        false
+    }
+}
+
 /// The files that belong to the inserted disks (REQ-DISK-004).
 ///
 /// The emulated disks live in memory. This type decides when their contents go
@@ -63,12 +94,12 @@ impl Disks {
 
     /// Notes which file has been put into a drive and protects it if the user
     /// wants that (REQ-DISK-004).
-    pub fn insert(&mut self, drive: usize, file: PathBuf, emulator: &mut Emulator) {
+    pub fn insert(&mut self, drive: usize, file: PathBuf, machine: &mut dyn DiskHost) {
         self.files[drive] = Some(file);
         self.failed[drive] = false;
         self.last_changes[drive] = 0;
         if self.policy == DiskChanges::Protect {
-            set_protected(emulator, drive, true);
+            machine.set_protected(drive, true);
         }
     }
 
@@ -95,27 +126,21 @@ impl Disks {
 
     /// Returns the drives with unsaved changes among some drives
     /// (REQ-DISK-004).
-    pub fn unsaved(&self, drives: &[usize], emulator: &mut Emulator) -> Vec<usize> {
+    pub fn unsaved(&self, drives: &[usize], machine: &mut dyn DiskHost) -> Vec<usize> {
         let mut unsaved = drives.to_vec();
-        unsaved.retain(|drive| status(emulator, *drive).is_changed);
+        unsaved.retain(|drive| machine.disk_status(*drive).is_changed);
         unsaved
     }
 
     /// Returns the question about unsaved changes in some drives
     /// (REQ-DISK-004).
-    pub fn question(&self, drives: &[usize], emulator: &mut Emulator) -> String {
+    pub fn question(&self, drives: &[usize], machine: &mut dyn DiskHost) -> String {
         let names: Vec<_> = drives.iter().map(|drive| self.name(*drive)).collect();
         let mut question = format!(
             "A program has written to {}. Without saving, the changes are lost.",
             names.join(" and ")
         );
-        let loses_data = |drive: &usize| {
-            *drive < FLOPPY_DRIVES
-                && emulator
-                    .disk_mut(*drive)
-                    .is_some_and(|disk| disk.has_lost_data())
-        };
-        if drives.iter().any(loses_data) {
+        if drives.iter().any(|drive| machine.has_lost_data(*drive)) {
             question = format!("{question} {LOST_DATA}");
         }
         question
@@ -133,24 +158,23 @@ impl Disks {
     ///
     /// Returns an explanation if the file cannot be written. The changes stay
     /// in memory then.
-    pub fn save(&mut self, drive: usize, emulator: &mut Emulator) -> Result<String, String> {
+    pub fn save(&mut self, drive: usize, machine: &mut dyn DiskHost) -> Result<String, String> {
         let Some(file) = &self.files[drive] else {
             return Err(format!("{} is empty.", drive_name(drive)));
         };
         let name = file_name(file);
         let explain = |error: io::Error| format!("Cannot save {name}: {error}.");
         let mut message = format!("Saved {name}.");
-        let result = match drive.checked_sub(FLOPPY_DRIVES) {
-            Some(unit) => emulator.volume_mut(unit).map_or(Ok(()), |volume| {
-                replace_file(file, volume.as_bytes()).map(|()| volume.mark_saved())
-            }),
-            None => emulator.disk_mut(drive).map_or(Ok(()), |disk| {
-                if disk.has_lost_data() {
-                    message = format!("Saved {name}. {LOST_DATA}");
-                }
-                replace_file(file, disk.as_bytes()).map(|()| disk.mark_saved())
-            }),
+        if machine.has_lost_data(drive) {
+            message = format!("Saved {name}. {LOST_DATA}");
+        }
+        let result = match machine.disk_contents(drive) {
+            Some(contents) => replace_file(file, &contents),
+            None => Ok(()),
         };
+        if result.is_ok() {
+            machine.mark_saved(drive);
+        }
         self.failed[drive] = result.is_err();
         result.map(|()| message).map_err(explain)
     }
@@ -161,50 +185,20 @@ impl Disks {
     /// This is called about once a second. A floppy disk is saved when it has
     /// stopped turning, and a hard disk when nothing was written since the last
     /// call. Returns an explanation if a file cannot be saved.
-    pub fn save_idle(&mut self, emulator: &mut Emulator) -> Option<String> {
+    pub fn save_idle(&mut self, machine: &mut dyn DiskHost) -> Option<String> {
         if !self.saves_by_itself() {
             return None;
         }
         let mut problem = None;
         for drive in 0..DRIVES {
-            let is_busy = match drive.checked_sub(FLOPPY_DRIVES) {
-                Some(unit) => {
-                    let changes = emulator.volume_mut(unit).map_or(0, |v| v.changes());
-                    std::mem::replace(&mut self.last_changes[drive], changes) != changes
-                }
-                None => emulator.machine().bus.disk.active_drive() == Some(drive),
-            };
-            if !is_busy && !self.failed[drive] && status(emulator, drive).is_changed {
-                problem = self.save(drive, emulator).err().or(problem);
+            let changes = machine.changes(drive);
+            let has_grown = std::mem::replace(&mut self.last_changes[drive], changes) != changes;
+            let is_busy = has_grown || machine.active_drive() == Some(drive);
+            if !is_busy && !self.failed[drive] && machine.disk_status(drive).is_changed {
+                problem = self.save(drive, machine).err().or(problem);
             }
         }
         problem
-    }
-}
-
-/// Returns what the window shows about a disk (REQ-DISK-004, REQ-UI-005).
-pub fn status(emulator: &mut Emulator, drive: usize) -> DiskStatus {
-    match drive.checked_sub(FLOPPY_DRIVES) {
-        Some(unit) => emulator.volume_mut(unit).map(|volume| DiskStatus {
-            is_changed: volume.is_changed(),
-            is_protected: volume.is_write_protected(),
-        }),
-        None => emulator.disk_mut(drive).map(|disk| DiskStatus {
-            is_changed: disk.is_changed(),
-            is_protected: disk.is_write_protected(),
-        }),
-    }
-    .unwrap_or_default()
-}
-
-/// Allows or forbids writing to a disk (REQ-DISK-004).
-pub fn set_protected(emulator: &mut Emulator, drive: usize, protected: bool) {
-    if let Some(unit) = drive.checked_sub(FLOPPY_DRIVES) {
-        if let Some(volume) = emulator.volume_mut(unit) {
-            volume.set_write_protected(protected);
-        }
-    } else if let Some(disk) = emulator.disk_mut(drive) {
-        disk.set_write_protected(protected);
     }
 }
 
@@ -227,6 +221,25 @@ pub fn create_blank(path: &Path) -> Result<PathBuf, String> {
             DiskFormat::DosOrder
         }
     };
+    create_file(path, format.image_size())
+}
+
+/// Creates the image of a blank disk for the Macintosh with 800 KB and returns
+/// its path (REQ-DISK-006, REQ-MAC-012).
+///
+/// # Errors
+///
+/// Returns an explanation if the file exists or cannot be written.
+pub fn create_blank_macintosh(path: &Path) -> Result<PathBuf, String> {
+    let mut path = path.to_owned();
+    if path.extension().is_none() {
+        path.set_extension("dsk");
+    }
+    create_file(path, 819_200)
+}
+
+/// Creates a file of zeros and returns its path (REQ-DISK-006).
+fn create_file(path: PathBuf, size: usize) -> Result<PathBuf, String> {
     // Some file dialogs create the file or offer to replace one. An existing
     // disk is never erased here, but an empty file may be filled.
     let is_taken = fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 0);
@@ -234,7 +247,7 @@ pub fn create_blank(path: &Path) -> Result<PathBuf, String> {
         let name = file_name(&path);
         return Err(format!("{name} already exists. Choose another name."));
     }
-    fs::write(&path, vec![0; format.image_size()])
+    fs::write(&path, vec![0; size])
         .map_err(|error| format!("Cannot create {}: {error}.", file_name(&path)))?;
     Ok(path)
 }
@@ -271,6 +284,7 @@ fn replace_file(file: &Path, contents: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::emulator::Emulator;
     use crate::media::read_media;
     use rustapple_core::machine::MachineConfig;
     use rustapple_core::rom::Model;
@@ -336,9 +350,9 @@ mod tests {
         let (folder, mut emulator, mut disks) = setup("save", DiskChanges::Save);
         write_block(&mut emulator);
         assert_eq!(disks.save_idle(&mut emulator), None);
-        assert!(status(&mut emulator, 2).is_changed);
+        assert!(emulator.disk_status(2).is_changed);
         assert_eq!(disks.save_idle(&mut emulator), None);
-        assert!(!status(&mut emulator, 2).is_changed);
+        assert!(!emulator.disk_status(2).is_changed);
         assert_eq!(fs::read(folder.join("b.hdv")).unwrap()[0], 0x55);
 
         fs::remove_dir_all(folder).unwrap();
@@ -350,7 +364,7 @@ mod tests {
         disks.save_idle(&mut emulator);
         assert!(disks.save_idle(&mut emulator).unwrap().contains("b.hdv"));
         assert_eq!(disks.save_idle(&mut emulator), None);
-        assert!(status(&mut emulator, 2).is_changed);
+        assert!(emulator.disk_status(2).is_changed);
     }
 
     /// Checks the formats of blank disks and that no disk is erased
@@ -376,15 +390,15 @@ mod tests {
     fn protected_disks_stay_as_they_are() {
         let (folder, mut emulator, _) = setup("protect", DiskChanges::Protect);
         write_block(&mut emulator);
-        assert!(status(&mut emulator, 0).is_protected);
+        assert!(emulator.disk_status(0).is_protected);
         let expected = DiskStatus {
             is_changed: false,
             is_protected: true,
         };
-        assert_eq!(status(&mut emulator, 2), expected);
-        set_protected(&mut emulator, 2, false);
+        assert_eq!(emulator.disk_status(2), expected);
+        emulator.set_protected(2, false);
         write_block(&mut emulator);
-        assert!(status(&mut emulator, 2).is_changed);
+        assert!(emulator.disk_status(2).is_changed);
         fs::remove_dir_all(folder).unwrap();
     }
 }

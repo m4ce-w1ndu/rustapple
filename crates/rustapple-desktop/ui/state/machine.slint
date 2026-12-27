@@ -16,6 +16,8 @@ export struct Drive {
     protected: bool,
     // Whether the machine has a controller for it.
     connected: bool,
+    // Whether the user can take the disk out. The Macintosh does that itself.
+    can-eject: bool,
 }
 
 export global MachineState {

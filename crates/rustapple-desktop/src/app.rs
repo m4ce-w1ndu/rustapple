@@ -14,7 +14,10 @@ use rustapple_core::video::Monitor;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
 use crate::audio::Sound;
-use crate::disks::{self, DRIVES, DiskStatus, Disks, FLOPPY_DRIVES, create_blank, drive_name};
+use crate::disks::{
+    DRIVES, DiskHost, DiskStatus, Disks, FLOPPY_DRIVES, create_blank, create_blank_macintosh,
+    drive_name,
+};
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
 use crate::fonts::code_font;
@@ -22,7 +25,7 @@ use crate::inspector::parse_address;
 use crate::keyboard::{KeyQueue, translate};
 use crate::launch::{Launched, Started, file_name, profile_for_files};
 use crate::launcher::{FileKind, Launcher, show_choices, strings};
-use crate::macintosh::{self, Macintosh};
+use crate::macintosh::{self, Macintosh, read_disk};
 use crate::media::{Media, read_media};
 use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
@@ -64,6 +67,8 @@ const ALL_DRIVES: [usize; DRIVES] = [0, 1, 2, 3];
 enum Pending {
     /// Take a disk out.
     Eject(usize),
+    /// Forget a disk that the Macintosh has ejected.
+    Ejected(usize),
     /// Put a file into the first or second drive of its kind.
     Load(PathBuf, usize),
     /// Replace the machine by the one in the launcher.
@@ -175,6 +180,21 @@ impl Session {
         } else if was_running {
             self.show_state(window);
         }
+        let active = self
+            .macintosh
+            .as_deref()
+            .filter(|mac| mac.is_running())
+            .and_then(DiskHost::active_drive);
+        window
+            .global::<MachineState>()
+            .set_active_drive(active.map_or(-1, |drive| drive as i32));
+        // While a question is open, the next disk has to wait.
+        if self.pending.is_none()
+            && let Some(drive) = self.macintosh.as_mut().and_then(|mac| mac.ejected_drive())
+        {
+            self.ask_first(window, &[drive], Pending::Ejected(drive));
+        }
+        self.check_disks(window, now);
     }
 
     /// Shows the measured speed once a second (REQ-UI-005).
@@ -269,6 +289,12 @@ impl Session {
     /// `unit` is 0 or 1 for the first or second drive of the kind that the file
     /// needs. Nothing changes if the file cannot be used.
     fn request_load(&mut self, window: &MainWindow, path: PathBuf, unit: usize) {
+        if self.macintosh.is_some() {
+            let message = self.insert_macintosh_disk(&path, unit);
+            self.show_state(window);
+            self.show_message(window, &message.unwrap_or_else(|problem| problem));
+            return;
+        }
         let drive = match read_media(&path) {
             Ok(media) => drive_for(&media, unit),
             Err(_) => None,
@@ -282,6 +308,25 @@ impl Session {
         }
         let drives: Vec<_> = drive.into_iter().collect();
         self.ask_first(window, &drives, Pending::Load(path, unit));
+    }
+
+    /// Puts a disk into the Macintosh and returns what to tell the user
+    /// (REQ-MAC-012, REQ-MAC-013).
+    fn insert_macintosh_disk(&mut self, path: &Path, unit: usize) -> Result<String, String> {
+        let Some(mac) = &mut self.macintosh else {
+            return Err("There is no Macintosh.".to_owned());
+        };
+        if let Some(other) = self.disks.drive_with(path) {
+            let (name, other) = (file_name(path), drive_name(other));
+            return Err(format!("{name} is already in {other}."));
+        }
+        let drive = mac.insert(read_disk(path)?, unit)?;
+        self.disks.insert(drive, path.to_owned(), mac.as_mut());
+        Ok(if drive < FLOPPY_DRIVES {
+            format!("Disk inserted in drive {}.", drive + 1)
+        } else {
+            "The hard disk is found the next time the Macintosh starts.".to_owned()
+        })
     }
 
     /// Loads a disk or ROM file and reports the outcome (REQ-DISK-005,
@@ -376,7 +421,9 @@ impl Session {
 
     /// Saves every disk with changes (REQ-DISK-004).
     fn save_all(&mut self, window: &MainWindow) {
-        let unsaved = self.disks.unsaved(&ALL_DRIVES, &mut self.emulator);
+        let unsaved = self
+            .disks
+            .unsaved(&ALL_DRIVES, host(&mut self.emulator, &mut self.macintosh));
         self.save_disks(window, &unsaved);
     }
 
@@ -386,7 +433,10 @@ impl Session {
         let mut message = "No disk has unsaved changes.".to_owned();
         let mut all_saved = true;
         for drive in drives {
-            match self.disks.save(*drive, &mut self.emulator) {
+            match self
+                .disks
+                .save(*drive, host(&mut self.emulator, &mut self.macintosh))
+            {
                 Ok(outcome) if all_saved => message = outcome,
                 Ok(_) => {}
                 Err(problem) => {
@@ -407,10 +457,17 @@ impl Session {
         window.global::<LauncherState>().set_message(message.into());
     }
 
+    /// Returns the status of all disks (REQ-DISK-004).
+    fn drive_status(&mut self) -> [DiskStatus; DRIVES] {
+        let machine = host(&mut self.emulator, &mut self.macintosh);
+        ALL_DRIVES.map(|drive| machine.disk_status(drive))
+    }
+
     /// Handles the write protection of a drive (REQ-DISK-004).
     fn toggle_protection(&mut self, window: &MainWindow, drive: usize) {
-        let protected = !disks::status(&mut self.emulator, drive).is_protected;
-        disks::set_protected(&mut self.emulator, drive, protected);
+        let machine = host(&mut self.emulator, &mut self.macintosh);
+        let protected = !machine.disk_status(drive).is_protected;
+        machine.set_protected(drive, protected);
         self.show_state(window);
     }
 
@@ -420,7 +477,9 @@ impl Session {
     /// If changes are saved without asking, that happens here at the latest.
     /// The user is asked only if it fails.
     fn ask_first(&mut self, window: &MainWindow, drives: &[usize], action: Pending) {
-        let mut unsaved = self.disks.unsaved(drives, &mut self.emulator);
+        let mut unsaved = self
+            .disks
+            .unsaved(drives, host(&mut self.emulator, &mut self.macintosh));
         if self.disks.saves_by_itself() && self.save_disks(window, &unsaved) {
             unsaved.clear();
         }
@@ -428,7 +487,9 @@ impl Session {
             self.perform(window, action);
             return;
         }
-        let question = self.disks.question(&unsaved, &mut self.emulator);
+        let question = self
+            .disks
+            .question(&unsaved, host(&mut self.emulator, &mut self.macintosh));
         window
             .global::<MachineState>()
             .set_question(question.into());
@@ -451,6 +512,9 @@ impl Session {
         };
         if go_on {
             self.perform(window, action);
+        } else if let Pending::Ejected(drive) = action {
+            // The changes would have no place otherwise.
+            self.with_macintosh(|mac| mac.put_back(drive));
         }
     }
 
@@ -458,6 +522,12 @@ impl Session {
     fn perform(&mut self, window: &MainWindow, action: Pending) {
         match action {
             Pending::Eject(drive) => self.eject_disk(window, drive),
+            Pending::Ejected(drive) => {
+                self.with_macintosh(|mac| mac.remove_ejected(drive));
+                self.disks.eject(drive);
+                self.show_state(window);
+                self.show_message(window, &format!("{} is empty.", drive_name(drive)));
+            }
             Pending::Load(path, unit) => self.load_file(window, &path, unit),
             Pending::Launch => self.launch(window),
             // This fails only when no event loop exists, and then nothing is
@@ -476,8 +546,10 @@ impl Session {
             return;
         }
         self.last_save = Some(now);
-        let problem = self.disks.save_idle(&mut self.emulator);
-        let status = ALL_DRIVES.map(|drive| disks::status(&mut self.emulator, drive));
+        let problem = self
+            .disks
+            .save_idle(host(&mut self.emulator, &mut self.macintosh));
+        let status = self.drive_status();
         if status != self.disk_status {
             self.show_drives(window);
         }
@@ -492,10 +564,10 @@ impl Session {
         if let Some(started) = self.launcher.start(sample_rate) {
             let (launched, macintosh) = match started {
                 Started::AppleII(launched) => (*launched, None),
-                Started::Macintosh(mac) => {
+                Started::Macintosh(mac, disks) => {
                     let idle = Launched {
                         emulator: idle_emulator(sample_rate),
-                        disks: Disks::default(),
+                        disks,
                     };
                     (idle, Some(mac))
                 }
@@ -627,8 +699,6 @@ impl Session {
         if !mac.is_running() {
             shown.set_speed(SharedString::new());
         }
-        shown.set_drives(ModelRc::default());
-        shown.set_active_drive(-1);
     }
 
     /// Updates the controls and the status bar to match the machine
@@ -639,6 +709,7 @@ impl Session {
             .set_macintosh(self.macintosh.is_some());
         if let Some(mac) = &self.macintosh {
             Self::show_macintosh(window, mac);
+            self.show_drives(window);
             return;
         }
         let state = self.emulator.state();
@@ -664,7 +735,8 @@ impl Session {
 
     /// Shows what is in the drives (REQ-DISK-004, REQ-UI-005).
     fn show_drives(&mut self, window: &MainWindow) {
-        self.disk_status = ALL_DRIVES.map(|drive| disks::status(&mut self.emulator, drive));
+        self.disk_status = self.drive_status();
+        let is_macintosh = self.macintosh.is_some();
         let slots = self.emulator.machine().bus.slots();
         let drives = ALL_DRIVES.map(|drive| {
             let hard_disk = drive >= FLOPPY_DRIVES;
@@ -677,13 +749,28 @@ impl Session {
                 name: drive_name(drive).into(),
                 disk: self.disks.name(drive).into(),
                 hard_disk,
-                connected: slots.slot_of(card).is_some(),
+                connected: is_macintosh || slots.slot_of(card).is_some(),
+                can_eject: !is_macintosh,
                 changed: self.disk_status[drive].is_changed,
                 protected: self.disk_status[drive].is_protected,
             }
         });
         let shown = window.global::<MachineState>();
         shown.set_drives(ModelRc::new(VecModel::from(drives.to_vec())));
+    }
+}
+
+/// Returns the machine that has the disks (REQ-DISK-004, REQ-UI-020).
+///
+/// This takes the two fields and not the session, so that the files of the disks
+/// can be used at the same time.
+fn host<'a>(
+    emulator: &'a mut Emulator,
+    macintosh: &'a mut Option<Box<Macintosh>>,
+) -> &'a mut dyn DiskHost {
+    match macintosh {
+        Some(mac) => mac.as_mut(),
+        None => emulator,
     }
 }
 
@@ -953,7 +1040,11 @@ fn connect_macintosh(window: &MainWindow, session: &Rc<RefCell<Session>>) {
 fn choose_launcher_file(kind: FileKind, window: Weak<MainWindow>, session: Rc<RefCell<Session>>) {
     let dialog = AsyncFileDialog::new().set_title(kind.title());
     let dialog = match kind {
-        FileKind::SystemRom | FileKind::DiskRom | FileKind::MacintoshRom => dialog,
+        FileKind::SystemRom
+        | FileKind::DiskRom
+        | FileKind::MacintoshRom
+        | FileKind::MacintoshFloppy(_)
+        | FileKind::MacintoshDisk(_) => dialog,
         FileKind::Floppy(_) => dialog.add_filter("Disk images", &DISK_EXTENSIONS),
         FileKind::Volume(_) => dialog.add_filter("Hard disk images", &VOLUME_EXTENSIONS),
     };
@@ -978,7 +1069,12 @@ fn choose_new_disk(window: Weak<MainWindow>, session: Rc<RefCell<Session>>, driv
     let task = async move {
         if let (Some(file), Some(window)) = (dialog.save_file().await, window.upgrade()) {
             let mut session = session.borrow_mut();
-            match create_blank(file.path()) {
+            let created = if session.macintosh.is_some() {
+                create_blank_macintosh(file.path())
+            } else {
+                create_blank(file.path())
+            };
+            match created {
                 Ok(path) => session.request_load(&window, path, drive),
                 Err(problem) => session.show_message(&window, &problem),
             }
@@ -1051,6 +1147,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let drive = usize::try_from(drive).unwrap_or_default();
             let dialog =
                 AsyncFileDialog::new().set_title(format!("Insert a disk in {}", drive_name(drive)));
+            // Images for the Macintosh have many extensions, or none.
+            if session.borrow().macintosh.is_some() {
+                let unit = drive % FLOPPY_DRIVES;
+                choose_file(dialog, window.clone(), Rc::clone(&session), unit);
+                return;
+            }
             let (dialog, unit) = match drive.checked_sub(FLOPPY_DRIVES) {
                 None => (dialog.add_filter("Disk images", &DISK_EXTENSIONS), drive),
                 Some(unit) => (

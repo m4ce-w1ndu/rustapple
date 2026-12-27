@@ -1,5 +1,6 @@
 //! The machine together with its run state, independent of the window.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use rustapple_core::assembler::Program;
@@ -14,6 +15,7 @@ use rustapple_core::rom::{Model, SystemRom};
 use rustapple_core::slots::CardKind;
 use rustapple_core::video::Monitor;
 
+use crate::disks::{DiskHost, DiskStatus, FLOPPY_DRIVES};
 use crate::media::Media;
 
 /// Whether the machine is running (REQ-UI-003, REQ-UI-005).
@@ -392,6 +394,77 @@ impl Emulator {
     #[cfg(test)]
     pub fn machine_mut(&mut self) -> &mut Machine {
         &mut self.machine
+    }
+}
+
+impl DiskHost for Emulator {
+    /// Reads the marks of a floppy or hard disk (REQ-DISK-004, REQ-UI-005).
+    fn disk_status(&mut self, drive: usize) -> DiskStatus {
+        match drive.checked_sub(FLOPPY_DRIVES) {
+            Some(unit) => self.volume_mut(unit).map(|volume| DiskStatus {
+                is_changed: volume.is_changed(),
+                is_protected: volume.is_write_protected(),
+            }),
+            None => self.disk_mut(drive).map(|disk| DiskStatus {
+                is_changed: disk.is_changed(),
+                is_protected: disk.is_write_protected(),
+            }),
+        }
+        .unwrap_or_default()
+    }
+
+    /// Changes the protection of a floppy or hard disk (REQ-DISK-004).
+    fn set_protected(&mut self, drive: usize, protected: bool) {
+        if let Some(unit) = drive.checked_sub(FLOPPY_DRIVES) {
+            if let Some(volume) = self.volume_mut(unit) {
+                volume.set_write_protected(protected);
+            }
+        } else if let Some(disk) = self.disk_mut(drive) {
+            disk.set_write_protected(protected);
+        }
+    }
+
+    /// Returns the image without copying it (REQ-DISK-004).
+    fn disk_contents(&mut self, drive: usize) -> Option<Cow<'_, [u8]>> {
+        match drive.checked_sub(FLOPPY_DRIVES) {
+            Some(unit) => self.volume_mut(unit).map(|volume| volume.as_bytes()),
+            None => self.disk_mut(drive).map(|disk| disk.as_bytes()),
+        }
+        .map(Cow::Borrowed)
+    }
+
+    /// Clears the mark of a floppy or hard disk (REQ-DISK-004).
+    fn mark_saved(&mut self, drive: usize) {
+        if let Some(unit) = drive.checked_sub(FLOPPY_DRIVES) {
+            if let Some(volume) = self.volume_mut(unit) {
+                volume.mark_saved();
+            }
+        } else if let Some(disk) = self.disk_mut(drive) {
+            disk.mark_saved();
+        }
+    }
+
+    /// Returns the count of a hard disk (REQ-DISK-004).
+    fn changes(&mut self, drive: usize) -> u64 {
+        drive
+            .checked_sub(FLOPPY_DRIVES)
+            .and_then(|unit| self.volume_mut(unit))
+            .map_or(0, |volume| volume.changes())
+    }
+
+    /// Asks the controller, which knows this while the machine is paused too
+    /// (REQ-DISK-004).
+    fn active_drive(&self) -> Option<usize> {
+        self.machine.bus.disk.active_drive()
+    }
+
+    /// Says whether a floppy disk has tracks in a format of their own
+    /// (REQ-DISK-004).
+    fn has_lost_data(&mut self, drive: usize) -> bool {
+        drive < FLOPPY_DRIVES
+            && self
+                .disk_mut(drive)
+                .is_some_and(|disk| disk.has_lost_data())
     }
 }
 

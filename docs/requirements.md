@@ -218,7 +218,7 @@ Status: implemented. All three versions of the ROM start and show the blinking d
 
 The machine shall have 1, 2 or 4 MB of memory and place it, the ROM and the devices at the addresses of the Macintosh Plus, including the arrangement after a reset.
 
-Status: partial. The SCSI port is missing. The time that the picture takes from the processor is not modelled.
+Status: partial. The time that the picture takes from the processor is not modelled.
 
 ### REQ-MAC-005: Interface adapter
 
@@ -256,7 +256,7 @@ Status: implemented. The pointer is moved by telling the system its position, so
 
 The two serial ports shall exist, so that software can look for devices on them.
 
-Status: partial. The ports behave as if nothing was connected.
+Status: partial. The ports behave as if nothing was connected. AppleTalk finds a network without other members.
 
 ### REQ-MAC-011: Sound
 
@@ -268,13 +268,15 @@ Status: implemented. The tone generator that needs no buffer is missing.
 
 Disk images with 400 KB and 800 KB shall be readable and writable.
 
-Status: partial. The controller, the drives and the disk format work in the core. The launcher cannot insert disks yet.
+Plain images and those of Disk Copy 4.2 shall be accepted. When the Macintosh ejects a disk with unsaved changes, the rule for changed disks applies, and the disk goes back into the drive if the user cancels.
+
+Status: implemented. System 3, 6 and 7 start from floppy disks, and a disk that System 6 has formatted and written is read correctly by other software. Disks with 1.4 MB do not fit the drives of the Macintosh Plus.
 
 ### REQ-MAC-013: SCSI disks
 
 Hard disk images shall be readable and writable through the SCSI port, and the machine shall start from them.
 
-Status: planned.
+Status: implemented. System 7.5.5 starts from an image of a whole disk. Images with only a file system, which have no driver, are refused.
 
 ## User interface
 

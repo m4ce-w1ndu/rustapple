@@ -36,11 +36,15 @@ pub enum FileKind {
     Volume(usize),
     /// The ROM of the Macintosh.
     MacintoshRom,
+    /// The floppy disk in drive 0 or 1 of the Macintosh.
+    MacintoshFloppy(usize),
+    /// The hard disk 0 or 1 of the Macintosh.
+    MacintoshDisk(usize),
 }
 
 impl FileKind {
     /// All files (REQ-UI-013).
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::SystemRom,
         Self::DiskRom,
         Self::Floppy(0),
@@ -48,6 +52,10 @@ impl FileKind {
         Self::Volume(0),
         Self::Volume(1),
         Self::MacintoshRom,
+        Self::MacintoshFloppy(0),
+        Self::MacintoshFloppy(1),
+        Self::MacintoshDisk(0),
+        Self::MacintoshDisk(1),
     ];
 
     /// Names the file for the list and the file dialog (REQ-UI-013).
@@ -55,8 +63,10 @@ impl FileKind {
         match self {
             Self::SystemRom => "System ROM".to_owned(),
             Self::DiskRom => "Disk II ROM".to_owned(),
-            Self::Floppy(drive) => format!("Floppy disk in drive {}", drive + 1),
-            Self::Volume(unit) => format!("Hard disk {}", unit + 1),
+            Self::Floppy(drive) | Self::MacintoshFloppy(drive) => {
+                format!("Floppy disk in drive {}", drive + 1)
+            }
+            Self::Volume(unit) | Self::MacintoshDisk(unit) => format!("Hard disk {}", unit + 1),
             Self::MacintoshRom => "Macintosh Plus ROM".to_owned(),
         }
     }
@@ -251,6 +261,8 @@ impl Launcher {
             FileKind::Floppy(drive) => &mut self.draft.floppies[drive],
             FileKind::Volume(unit) => &mut self.draft.volumes[unit],
             FileKind::MacintoshRom => &mut self.draft.macintosh_rom,
+            FileKind::MacintoshFloppy(drive) => &mut self.draft.macintosh_floppies[drive],
+            FileKind::MacintoshDisk(unit) => &mut self.draft.macintosh_disks[unit],
         } = path;
         self.message.clear();
     }
@@ -333,16 +345,28 @@ impl Launcher {
                     "From your own Macintosh Plus, 128 KB",
                 ),
             ),
+            FileKind::MacintoshFloppy(drive) => (
+                &self.draft.macintosh_floppies[drive],
+                true,
+                "An image with 400 or 800 KB".to_owned(),
+            ),
+            FileKind::MacintoshDisk(unit) => (
+                &self.draft.macintosh_disks[unit],
+                true,
+                "An image of a complete SCSI disk".to_owned(),
+            ),
         };
         let is_used = match kind {
-            FileKind::MacintoshRom => self.is_macintosh(),
+            FileKind::MacintoshRom | FileKind::MacintoshFloppy(_) | FileKind::MacintoshDisk(_) => {
+                self.is_macintosh()
+            }
             _ => !self.is_macintosh() && self.draft.start != StartChoice::Basic,
         };
         FileChoice {
             title: kind.title().into(),
             file: file_name(path).into(),
             hint: hint.into(),
-            hard_disk: matches!(kind, FileKind::Volume(_)),
+            hard_disk: matches!(kind, FileKind::Volume(_) | FileKind::MacintoshDisk(_)),
             rom: matches!(
                 kind,
                 FileKind::SystemRom | FileKind::DiskRom | FileKind::MacintoshRom
@@ -447,9 +471,17 @@ impl Launcher {
             }
             .into(),
         );
-        state.set_summary(slint::format!(
-            "Macintosh Plus, {megabytes} MB, without disks"
-        ));
+        // The floppy drives come before the hard disks when it starts.
+        let start = self
+            .draft
+            .macintosh_floppies
+            .iter()
+            .chain(&self.draft.macintosh_disks)
+            .find(|path| !path.as_os_str().is_empty())
+            .map_or("waits for a disk".to_owned(), |path| {
+                format!("starts {}", file_name(path))
+            });
+        state.set_summary(slint::format!("Macintosh Plus, {megabytes} MB, {start}"));
     }
 }
 
@@ -568,7 +600,8 @@ mod tests {
         assert_eq!(launcher.draft().memory, 0);
         launcher.set_start(1);
         let needed = FileKind::ALL.map(|kind| launcher.file(kind).needed);
-        assert_eq!(needed, [false, false, false, false, false, false, true]);
+        assert_eq!(needed[..6], [false; 6]);
+        assert_eq!(needed[6..], [true; 5]);
         launcher.rename("Mine");
         launcher.set_computer(0);
         assert_eq!(launcher.draft().name, "Mine");

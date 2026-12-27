@@ -10,7 +10,7 @@ use rustapple_core::slots::{CardKind, StartFrom};
 
 use crate::disks::{Disks, FLOPPY_DRIVES};
 use crate::emulator::Emulator;
-use crate::macintosh::{Macintosh, read_rom};
+use crate::macintosh::{MacDisk, Macintosh, read_disk, read_rom};
 use crate::media::{Media, read_media};
 use crate::profile::{Computer, Profile, StartChoice};
 use crate::rom_folder::{DISK_ROM, MACINTOSH_ROM, SYSTEM_ROM};
@@ -31,8 +31,8 @@ pub struct Launched {
 pub enum Started {
     /// An Apple II with its disks.
     AppleII(Box<Launched>),
-    /// A Macintosh.
-    Macintosh(Box<Macintosh>),
+    /// A Macintosh with its disks.
+    Macintosh(Box<Macintosh>, Disks),
 }
 
 /// A profile together with the folder where ROMs are looked for
@@ -107,13 +107,12 @@ impl Launch<'_> {
     pub fn problem(&self) -> Option<String> {
         let profile = self.profile;
         if profile.computer == Computer::MacintoshPlus {
-            return match self.macintosh_rom() {
-                None => Some("Choose the ROM of a Macintosh Plus, a file of 128 KB.".to_owned()),
-                Some(path) if !path.is_file() => {
-                    Some(format!("{} cannot be found.", file_name(&path)))
-                }
-                Some(_) => None,
+            let Some(rom) = self.macintosh_rom() else {
+                return Some("Choose the ROM of a Macintosh Plus, a file of 128 KB.".to_owned());
             };
+            let pairs = [&profile.macintosh_floppies, &profile.macintosh_disks];
+            return missing_file(std::iter::once(&rom).chain(pairs.into_iter().flatten()))
+                .or_else(|| file_used_twice(pairs));
         }
         if profile.start == StartChoice::Basic {
             return None;
@@ -123,18 +122,10 @@ impl Launch<'_> {
             .into_iter()
             .chain(&profile.floppies)
             .chain(&profile.volumes);
-        for path in files {
-            if !path.as_os_str().is_empty() && !path.is_file() {
-                return Some(format!("{} cannot be found.", file_name(path)));
-            }
-        }
-        for pair in [&profile.floppies, &profile.volumes] {
-            if !pair[0].as_os_str().is_empty() && is_same_file(&pair[0], &pair[1]) {
-                return Some(format!(
-                    "{} can only be in one drive at a time.",
-                    file_name(&pair[0])
-                ));
-            }
+        let mistake =
+            missing_file(files).or_else(|| file_used_twice([&profile.floppies, &profile.volumes]));
+        if mistake.is_some() {
+            return mistake;
         }
         let message = match profile.start {
             _ if self.system_rom().is_none() => {
@@ -182,8 +173,17 @@ impl Launch<'_> {
             return Err(problem);
         }
         let rom = read_rom(&self.macintosh_rom().unwrap_or_default())?;
-        let machine = Macintosh::new(self.profile.macintosh_memory(), sample_rate, rom);
-        Ok(Started::Macintosh(Box::new(machine)))
+        let mut machine = Macintosh::new(self.profile.macintosh_memory(), sample_rate, rom);
+        let mut disks = Disks::new(self.profile.disk_changes);
+        let floppies = self.profile.macintosh_floppies.iter().enumerate();
+        let hard_disks = self.profile.macintosh_disks.iter().enumerate();
+        for (unit, path) in floppies.chain(hard_disks) {
+            if !path.as_os_str().is_empty() {
+                let drive = machine.insert(read_disk(path)?, unit)?;
+                disks.insert(drive, path.clone(), &mut machine);
+            }
+        }
+        Ok(Started::Macintosh(Box::new(machine), disks))
     }
 
     /// Reads all files and creates an Apple II (REQ-UI-013).
@@ -293,11 +293,11 @@ pub fn profile_for_files(files: &[PathBuf]) -> Result<Profile, String> {
         start: StartChoice::Rom,
         ..Profile::default()
     };
-    // The Macintosh has no disks yet, so its ROM says all there is to say.
-    if let Some(rom) = files.iter().find(|path| read_rom(path).is_ok()) {
-        profile.computer = Computer::MacintoshPlus;
-        profile.macintosh_rom.clone_from(rom);
-        return Ok(profile);
+    if files
+        .iter()
+        .any(|path| read_rom(path).is_ok() || read_disk(path).is_ok())
+    {
+        return macintosh_for_files(files, profile);
     }
     let (mut floppies, mut volumes) = (0, 0);
     for path in files {
@@ -327,6 +327,49 @@ pub fn profile_for_files(files: &[PathBuf]) -> Result<Profile, String> {
         }
     }
     Ok(profile)
+}
+
+/// Fills a profile with files for the Macintosh (REQ-UI-010, REQ-UI-020).
+fn macintosh_for_files(files: &[PathBuf], mut profile: Profile) -> Result<Profile, String> {
+    profile.computer = Computer::MacintoshPlus;
+    let (mut floppies, mut hard_disks) = (0, 0);
+    for path in files {
+        if read_rom(path).is_ok() {
+            profile.macintosh_rom.clone_from(path);
+            continue;
+        }
+        let (list, count) = match read_disk(path)? {
+            MacDisk::Floppy(_) => (&mut profile.macintosh_floppies, &mut floppies),
+            MacDisk::HardDisk(_) => (&mut profile.macintosh_disks, &mut hard_disks),
+        };
+        if let Some(place) = list.get_mut(*count) {
+            place.clone_from(path);
+            *count += 1;
+        }
+    }
+    Ok(profile)
+}
+
+/// Names a chosen file that does not exist (REQ-UI-013).
+fn missing_file<'a>(files: impl IntoIterator<Item = &'a PathBuf>) -> Option<String> {
+    files
+        .into_iter()
+        .find(|path| !path.as_os_str().is_empty() && !path.is_file())
+        .map(|path| format!("{} cannot be found.", file_name(path)))
+}
+
+/// Names a file that is chosen for both drives of a pair (REQ-DISK-004,
+/// REQ-UI-013).
+fn file_used_twice(pairs: [&[PathBuf; 2]; 2]) -> Option<String> {
+    pairs
+        .into_iter()
+        .find(|pair| !pair[0].as_os_str().is_empty() && is_same_file(&pair[0], &pair[1]))
+        .map(|pair| {
+            format!(
+                "{} can only be in one drive at a time.",
+                file_name(&pair[0])
+            )
+        })
 }
 
 /// Says whether two paths lead to the same file (REQ-DISK-004).
@@ -457,13 +500,27 @@ mod tests {
         assert!(start(&profile).unwrap_err().contains("128 KB"));
         let rom = folder.join(MACINTOSH_ROM);
         fs::write(&rom, crate::macintosh::tests::looping_rom()).unwrap();
-        let Ok(Started::Macintosh(mac)) = start(&profile) else {
+        let Ok(Started::Macintosh(mac, _)) = start(&profile) else {
             panic!("the Macintosh should start");
         };
         assert_eq!(mac.megabytes(), 1);
         let from_files = profile_for_files(std::slice::from_ref(&rom)).unwrap();
         assert_eq!(from_files.computer, Computer::MacintoshPlus);
         assert_eq!(from_files.macintosh_rom, rom);
+
+        let floppy = folder.join("System Tools.img");
+        fs::write(&floppy, vec![0; 819_200]).unwrap();
+        let from_files = profile_for_files(&[floppy.clone(), rom]).unwrap();
+        assert_eq!(from_files.macintosh_floppies[0], floppy);
+        let Ok(Started::Macintosh(_, disks)) = start(&from_files) else {
+            panic!("the Macintosh should start with a disk");
+        };
+        assert_eq!(disks.name(0), "System Tools.img");
+        profile.macintosh_disks[0] = floppy;
+        assert!(start(&profile).is_ok(), "the kind follows from the file");
+        profile.macintosh_disks[0] = folder.join("none");
+        assert!(start(&profile).unwrap_err().contains("cannot be found"));
+        profile.macintosh_disks[0] = PathBuf::new();
 
         profile.macintosh_rom = folder.join("other.bin");
         fs::write(&profile.macintosh_rom, [0; 100]).unwrap();

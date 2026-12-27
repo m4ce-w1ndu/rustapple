@@ -131,6 +131,10 @@ pub struct Profile {
     pub macintosh_rom: PathBuf,
     /// Size of the Macintosh's memory in megabytes.
     pub macintosh_memory: usize,
+    /// The disks in the two floppy drives of the Macintosh.
+    pub macintosh_floppies: [PathBuf; 2],
+    /// The two hard disks of the Macintosh.
+    pub macintosh_disks: [PathBuf; 2],
 }
 
 impl Default for Profile {
@@ -152,6 +156,8 @@ impl Default for Profile {
             disk_changes: DiskChanges::default(),
             macintosh_rom: PathBuf::new(),
             macintosh_memory: 4,
+            macintosh_floppies: Default::default(),
+            macintosh_disks: Default::default(),
         }
     }
 }

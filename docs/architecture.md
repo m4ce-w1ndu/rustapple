@@ -45,6 +45,8 @@ flowchart TD
     bus --> memory[RAM and ROM]
     bus --> via[Via: timers and ports]
     bus --> serial[Serial]
+    bus --> iwm[Iwm: floppy disks]
+    bus --> scsi[Scsi: hard disks]
     via --- clock[Clock]
     via --- keyboard[Keyboard]
     mouse[Mouse] --> serial
@@ -56,6 +58,10 @@ flowchart TD
 ```
 
 The floppy disk controller is in three layers. `Iwm` has the switches that programs see and the drives behind them. `Floppy` knows the sectors and the image file. The module `gcr` turns sectors into the bytes that pass the head and back. After writing, all undamaged sectors of the track go back to the image (REQ-MAC-012).
+
+`Scsi` contains the controller and the disks on its bus. The program moves the signals of the bus one by one, so the disk follows them as a small state machine: it is selected, takes a command, moves data, and reports the result (REQ-MAC-013).
+
+Both kinds of machine implement `DiskHost`, through which `Disks` finds changed disks and saves them. That way the rules for saving exist only once (REQ-DISK-004). Unlike the Apple II, the Macintosh ejects disks by itself. Such a disk waits in its drive until its changes are saved or given up.
 
 The host's pointer moves freely, while a real mouse only reports steps. So the pointer is put at its place through the variables of the system, once that has set them up (REQ-MAC-009).
 

@@ -88,7 +88,7 @@ export component DriveSlot inherits Rectangle {
             clicked => { root.save(); }
         }
 
-        if root.loaded: IconButton {
+        if root.loaded && root.drive.can-eject: IconButton {
             icon: @image-url("../icons/eject.svg");
             description: "Eject the disk in " + root.drive.name;
             clicked => { root.eject(); }
