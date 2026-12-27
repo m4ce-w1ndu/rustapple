@@ -7,6 +7,7 @@ use crate::display::DisplaySwitches;
 use crate::input::{KeyboardLatch, Paddles};
 use crate::memory::{Memory, MemorySize};
 use crate::rom::SystemRom;
+use crate::slots::{CardKind, SlotLayout};
 use crate::speaker::Speaker;
 use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
 use crate::video::{FRAME_HEIGHT, fetch_address};
@@ -37,15 +38,18 @@ pub struct SystemBus {
     pub paddles: Paddles,
     /// The speaker.
     pub speaker: Speaker,
-    /// The Disk II controller in slot 6, with its drives.
+    /// The cards in the slots.
+    slots: SlotLayout,
+    /// The Disk II controller with its drives. It exists even if no slot holds
+    /// it, but nothing can reach it then.
     pub disk: DiskController,
 }
 
 impl SystemBus {
     /// Creates a bus with the given ROM, empty RAM and a speaker that uses
     /// `sample_rate` (REQ-CORE-004, REQ-CORE-005, REQ-CORE-011,
-    /// REQ-CORE-015).
-    pub fn new(rom: SystemRom, memory: MemorySize, sample_rate: u32) -> Self {
+    /// REQ-CORE-015, REQ-CORE-016).
+    pub fn new(rom: SystemRom, memory: MemorySize, slots: SlotLayout, sample_rate: u32) -> Self {
         Self {
             is_iie: rom.model().is_iie(),
             frame_cycle: 0,
@@ -57,6 +61,7 @@ impl SystemBus {
             buttons: [false; 3],
             paddles: Paddles::default(),
             speaker: Speaker::new(sample_rate),
+            slots,
             disk: DiskController::default(),
         }
     }
@@ -160,6 +165,37 @@ impl SystemBus {
         u8::from(on) << 7 | self.keyboard.read() & 0x7F
     }
 
+    /// Reads the ROM of the card in a slot, if it has one (REQ-CORE-016,
+    /// REQ-DISK-003).
+    fn card_rom(&self, slot: usize, offset: u8) -> Option<u8> {
+        match self.slots.card(slot) {
+            CardKind::DiskII if self.disk.has_boot_rom() => Some(self.disk.read_boot_rom(offset)),
+            _ => None,
+        }
+    }
+
+    /// Accesses one of the 16 addresses that belong to a slot, from `$C090` for
+    /// slot 1 to `$C0F0` for slot 7 (REQ-CORE-007, REQ-CORE-016).
+    ///
+    /// `value` is what the processor writes, or nothing for a read. Returns the
+    /// byte that the card puts on the bus, if any.
+    fn access_card(&mut self, address: u16, value: Option<u8>) -> Option<u8> {
+        let slot = usize::from(address >> 4 & 0x07);
+        match self.slots.card(slot) {
+            CardKind::Empty | CardKind::HardDisk => None,
+            CardKind::DiskII => {
+                let result = self.disk.access(address);
+                // Only the even addresses return data, and writes return none.
+                (address & 1 == 0 && value.is_none()).then_some(result)
+            }
+        }
+    }
+
+    /// Returns the cards in the slots (REQ-CORE-016, REQ-UI-005).
+    pub fn slots(&self) -> &SlotLayout {
+        &self.slots
+    }
+
     /// Reads the range that the ROMs of the cards share (REQ-CORE-004,
     /// REQ-CORE-006, REQ-DISK-003).
     ///
@@ -183,7 +219,9 @@ impl SystemBus {
             }
         }
         match address {
-            0xC600..=0xC6FF if self.disk.has_boot_rom() => self.disk.read_boot_rom(address as u8),
+            0xC100..=0xC7FF => self
+                .card_rom(usize::from(address >> 8 & 0x07), address as u8)
+                .unwrap_or_else(|| self.floating_bus()),
             _ => self.floating_bus(),
         }
     }
@@ -209,15 +247,9 @@ impl Bus for SystemBus {
                 let running = self.paddles.is_running(usize::from(address & 0x03));
                 u8::from(running) << 7 | self.floating_bus() & 0x7F
             }
-            // Only the even addresses of the disk controller return data.
-            0xC0E0..=0xC0EF => {
-                let value = self.disk.access(address);
-                if address & 1 == 0 {
-                    value
-                } else {
-                    self.floating_bus()
-                }
-            }
+            0xC090..=0xC0FF => self
+                .access_card(address, None)
+                .unwrap_or_else(|| self.floating_bus()),
             0xC100..=0xCFFF => self.read_card_rom(address),
             _ if address & 0xFF00 == 0xC000 => self.floating_bus(),
             _ => {
@@ -235,8 +267,8 @@ impl Bus for SystemBus {
             0xC000..=0xC00B if self.is_iie => self.banks.access(address),
             0xC00C..=0xC00F if self.is_iie => self.display.access_iie(address),
             0xC073 if self.is_iie => self.memory.select_aux_bank(value),
-            0xC0E0..=0xC0EF => {
-                self.disk.access(address);
+            0xC090..=0xC0FF => {
+                self.access_card(address, Some(value));
             }
             _ => {
                 let bank = self.banks.write_bank(address, self.display);
@@ -254,7 +286,7 @@ mod tests {
     /// Returns the bus of a II Plus with an empty ROM (REQ-MAINT-002).
     fn bus() -> SystemBus {
         let rom = SystemRom::from_image(&[0; MAIN_ROM_SIZE]).unwrap();
-        SystemBus::new(rom, MemorySize::K64, 44_100)
+        SystemBus::new(rom, MemorySize::K64, SlotLayout::default(), 44_100)
     }
 
     /// Checks that display switches react to reads and writes alike
@@ -307,6 +339,7 @@ mod tests {
         SystemBus::new(
             SystemRom::from_image(&image).unwrap(),
             MemorySize::K576,
+            SlotLayout::default(),
             44_100,
         )
     }
@@ -424,5 +457,22 @@ mod tests {
         assert_eq!(bus.read(0x2000), 3);
         // The screen keeps showing the first bank.
         assert_eq!(bus.memory.read_display(Bank::Aux, 0x2000), 1);
+    }
+
+    /// Checks that the disk controller answers in the slot it was put in and
+    /// nowhere else (REQ-CORE-016).
+    #[test]
+    fn cards_answer_in_their_slot() {
+        let mut slots = SlotLayout::default();
+        slots.place(5, CardKind::DiskII);
+        let rom = SystemRom::from_image(&[0; MAIN_ROM_SIZE]).unwrap();
+        let mut bus = SystemBus::new(rom, MemorySize::K48, slots, 44_100);
+        bus.disk.load_boot_rom(&[0x5A; 256]).unwrap();
+        assert_eq!(bus.read(0xC500), 0x5A);
+        assert_ne!(bus.read(0xC600), 0x5A);
+        bus.read(0xC0E9);
+        assert!(!bus.disk.is_spinning());
+        bus.read(0xC0D9);
+        assert!(bus.disk.is_spinning());
     }
 }

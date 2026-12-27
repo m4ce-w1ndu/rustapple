@@ -100,7 +100,7 @@ Status: planned.
 
 ### REQ-CORE-016: Expansion slots
 
-The cards in slots 1 to 7 shall be chosen when a machine is created. Slots without a card shall behave like empty slots. A Disk II controller and a hard disk controller shall be available, and further cards shall be possible without changing the bus.
+The cards in slots 1 to 7 shall be chosen when a machine is created. Slots without a card shall behave like empty slots. A Disk II controller and a hard disk controller shall be available, and the design shall leave room for further cards.
 
 Status: planned.
 

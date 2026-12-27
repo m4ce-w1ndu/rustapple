@@ -23,6 +23,7 @@ pub mod instructions;
 pub mod machine;
 pub mod memory;
 pub mod rom;
+pub mod slots;
 pub mod speaker;
 pub mod timing;
 pub mod video;

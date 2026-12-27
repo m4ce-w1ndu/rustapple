@@ -5,6 +5,7 @@ use crate::cpu::{Cpu, CpuError, CpuVariant};
 use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::memory::MemorySize;
 use crate::rom::{Model, SystemRom};
+use crate::slots::SlotLayout;
 use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
 use crate::video::{FRAME_HEIGHT, FrameBuffer, Monitor, Screen, flash_phase};
 
@@ -16,6 +17,8 @@ pub struct MachineConfig {
     /// The size of the memory, or nothing for the usual one of the ROM's model
     /// (REQ-CORE-015).
     pub memory: Option<MemorySize>,
+    /// The cards in the slots (REQ-CORE-016).
+    pub slots: SlotLayout,
 }
 
 impl Default for MachineConfig {
@@ -25,6 +28,7 @@ impl Default for MachineConfig {
         Self {
             sample_rate: 44_100,
             memory: None,
+            slots: SlotLayout::default(),
         }
     }
 }
@@ -67,6 +71,7 @@ impl Machine {
         let bus = SystemBus::new(
             rom,
             config.memory.unwrap_or(MemorySize::usual(model)),
+            config.slots,
             config.sample_rate,
         );
         let mut machine = Self {
