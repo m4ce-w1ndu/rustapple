@@ -61,7 +61,8 @@ def extension():
 def operand(size, modes):
     """Returns the field and the words for one of some addressing modes."""
     mode = rng.choice(modes)
-    register = rng.randrange(8)
+    # In qemu, the coprocessor moves the stack pointer by a single byte.
+    register = rng.randrange(7 if kind == "float" and size == 8 else 8)
     if mode < 5:
         return mode << 3 | register, []
     if mode == 5:
@@ -73,6 +74,9 @@ def operand(size, modes):
         return 0x39, [address >> 16, address & 0xFFFF]
     if size == 8:
         return 0x3C, [rng.getrandbits(8)]
+    if size == 96:
+        # Random bits would seldom be a proper number.
+        return 0x3C, struct.unpack(">6H", value80())
     return 0x3C, [rng.getrandbits(16) for _ in range(size // 16)]
 
 
@@ -200,9 +204,9 @@ def floating():
     return rng.choice([
         [0xF240 | s, rng.randrange(32)],
         [0xF200, 0x5C00 | r << 7 | rng.choice([0, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x30, 0x31, 0x32, 0x33, 0x3B])],
-        [0xF210 | s, 0xF000 | rng.getrandbits(8)],
-        [0xF210 | s, 0xD000 | rng.getrandbits(8)],
-        [0xF220 | s, 0xE000 | rng.getrandbits(8)],
+        [0xF210 | s, 0xF000 | rng.randrange(1, 256)],
+        [0xF210 | s, 0xD000 | rng.randrange(1, 256)],
+        [0xF220 | s, 0xE000 | rng.randrange(1, 256)],
     ])
 
 

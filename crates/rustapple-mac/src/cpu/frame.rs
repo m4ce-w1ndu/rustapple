@@ -184,9 +184,4 @@ impl Cpu {
             }
         }
     }
-
-    /// The instructions for coprocessors (REQ-MAC-015).
-    pub(super) fn group_coprocessor(&mut self, _bus: &mut impl Bus) -> Result<(), Exception> {
-        Err(Exception::Refused(vector::LINE_F))
-    }
 }

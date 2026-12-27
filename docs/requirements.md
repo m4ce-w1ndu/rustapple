@@ -300,6 +300,12 @@ The processor of the later computers shall be emulated with its additional instr
 
 Status: implemented. Random instructions give the same results as in another implementation. Times are approximate, and the caches have no effect.
 
+### REQ-MAC-017: Real numbers
+
+The coprocessor 68882 shall be emulated with its registers, its number formats and its rounding.
+
+Status: partial. The basic operations are exact and agree with another implementation. Functions such as sine and logarithm, and decimal numbers, have 53 instead of 64 bits of precision.
+
 ### REQ-UI-002: Sharp scaling
 
 The display shall be scaled with nearest-neighbour filtering. By default it shall fill the space available at the 4:3 proportions of a real monitor. The user shall be able to choose whole-number scaling instead, where every pixel of the framebuffer has exactly the same size.

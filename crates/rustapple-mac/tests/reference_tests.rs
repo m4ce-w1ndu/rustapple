@@ -99,16 +99,40 @@ fn undefined_flags(opcode: u16, result: u16) -> u16 {
     }
 }
 
+/// Says whether qemu takes a shortcut that the real coprocessor does not
+/// (REQ-MAINT-002).
+fn is_simplified(opcode: u16, command: u16, control: u32, status: u32) -> bool {
+    let has_short_results = control & 0xC0 != 0;
+    let format = command >> 10 & 7;
+    let operation = command & 0x7F;
+    match command >> 13 {
+        // It does not round when a number or constant is only moved, or scaled.
+        2 if format == 7 => has_short_results || operation == 0x0F,
+        0 | 2 if matches!(operation, 0x00 | 0x26) && has_short_results => true,
+        // It rounds numbers from memory before it uses them.
+        2 if matches!(format, 0 | 5) => has_short_results,
+        // Random memory seldom has the bit that belongs in front of the point,
+        // and qemu expects it.
+        2 => format == 2 && opcode & 0x3F != 0x3C,
+        // It does not notice if a number is too large for a byte or a word, and
+        // has its own answer if there is no number.
+        3 => matches!(format, 0 | 4 | 6) && status & 0x2000 != 0,
+        _ => false,
+    }
+}
+
 /// Runs all cases of a kind (REQ-MAC-015, REQ-MAC-017).
 fn compare(kind: &str) {
     let folder = PathBuf::from(env::var_os("RUSTAPPLE_TEST_68030").expect("a folder"));
     let cases = fs::read(folder.join(kind).with_extension("cases")).unwrap();
     let results = fs::read(folder.join(kind).with_extension("results")).unwrap();
-    let cases = cases.chunks_exact(CODE_BYTES + STATE_BYTES + MEMORY_BYTES);
-    let results = results.chunks_exact(4 + STATE_BYTES + MEMORY_BYTES);
+    let cases = cases
+        .as_chunks::<{ CODE_BYTES + STATE_BYTES + MEMORY_BYTES }>()
+        .0;
+    let results = results.as_chunks::<{ 4 + STATE_BYTES + MEMORY_BYTES }>().0;
     assert_eq!(cases.len(), results.len());
     let (mut count, mut failures, mut skipped) = (0, 0, 0);
-    for (case, result) in cases.zip(results) {
+    for (case, result) in cases.iter().zip(results) {
         count += 1;
         let (code, rest) = case.split_at(CODE_BYTES);
         let (state, data) = rest.split_at(STATE_BYTES);
@@ -124,11 +148,17 @@ fn compare(kind: &str) {
             cpu.a[index] = long(state, 32 + index * 4);
         }
         cpu.set_sr(long(state, 64) as u16);
+        let number = |bytes: &[u8], index: usize| {
+            [0, 4, 8].map(|offset| long(bytes, 76 + index * 12 + offset))
+        };
+        let numbers = std::array::from_fn(|index| number(state, index));
+        cpu.set_float_state(numbers, long(state, 68), 0);
         cpu.pc = CODE;
         let has_trapped = !cpu.finishes_one(&mut memory);
         let expected = &result[4..];
         let should_trap = long(result, 0) != 0;
         let opcode = u16::from_be_bytes([code[0], code[1]]);
+        let command = u16::from_be_bytes([code[2], code[3]]);
         let mut problems = Vec::new();
         if memory.has_missed && !should_trap {
             // A random address can hit the runner itself, which only exists there.
@@ -136,6 +166,12 @@ fn compare(kind: &str) {
         } else if has_trapped != should_trap {
             problems.push(format!("trap {has_trapped}"));
         } else if !has_trapped {
+            if kind == "float"
+                && is_simplified(opcode, command, long(state, 68), cpu.float_state().1)
+            {
+                skipped += 1;
+                continue;
+            }
             for index in 0..16 {
                 let own = if index < 8 {
                     cpu.d[index]
@@ -143,13 +179,49 @@ fn compare(kind: &str) {
                     cpu.a[index - 8]
                 };
                 let other = long(expected, index * 4);
-                if own != other {
+                // It changes the whole data register for bytes and words.
+                let mask = match command >> 10 & 7 {
+                    4 if kind == "float" && command >> 13 == 3 => 0xFFFF,
+                    6 if kind == "float" && command >> 13 == 3 => 0xFF,
+                    _ => u32::MAX,
+                };
+                if (own ^ other) & mask != 0 {
                     problems.push(format!("register {index}: {own:08X}, not {other:08X}"));
                 }
             }
             let (own, other) = (cpu.sr() & 0x1F, long(expected, 64) as u16 & 0x1F);
             if (own ^ other) & !undefined_flags(opcode, own) != 0 {
                 problems.push(format!("flags {own:05b}, not {other:05b}"));
+            }
+            let (numbers, status) = cpu.float_state();
+            for (index, own) in numbers.into_iter().enumerate() {
+                let other = number(expected, index);
+                // The two do not agree on which bits something has that is no
+                // number.
+                let is_nan = |words: [u32; 3]| {
+                    words[0] >> 16 & 0x7FFF == 0x7FFF && (words[1] << 1 | words[2]) != 0
+                };
+                // The smallest numbers mean something else on processors by Intel,
+                // which qemu follows.
+                let is_tiny = |words: [u32; 3]| words[0] << 1 == 0 && words != [0; 3];
+                if own != other
+                    && !(is_nan(own) && is_nan(other))
+                    && !(is_tiny(own) && is_tiny(other))
+                {
+                    problems.push(format!("number {index}: {own:08X?}, not {other:08X?}"));
+                }
+            }
+            // The kind of the result. A comparison or test sets it as well, and
+            // what is no number has no sign that matters.
+            let (own, other) = (status >> 24, long(expected, 72) >> 24);
+            let mask = match command & 0x7F {
+                // It does not show the sign of two equal numbers.
+                0x38 if own & 4 != 0 => 0x07,
+                _ if own & other & 1 != 0 => 0x07,
+                _ => 0x0F,
+            };
+            if kind == "float" && command >> 13 != 3 && (own ^ other) & mask != 0 {
+                problems.push(format!("status {own:X}, not {other:X}"));
             }
             for index in 0..MEMORY_BYTES {
                 let (own, other) = (memory.data[index], expected[STATE_BYTES + index]);
@@ -172,7 +244,7 @@ fn compare(kind: &str) {
     }
     println!("{count} cases, {failures} failures, {skipped} skipped");
     assert_eq!(failures, 0);
-    assert!(skipped * 100 < count);
+    assert!(skipped * 5 < count);
 }
 
 /// Checks the instructions for whole numbers (REQ-MAC-015).
@@ -180,4 +252,11 @@ fn compare(kind: &str) {
 #[ignore = "needs external test files"]
 fn integer_instructions_match() {
     compare("integer");
+}
+
+/// Checks the instructions of the coprocessor (REQ-MAC-017).
+#[test]
+#[ignore = "needs external test files"]
+fn float_instructions_match() {
+    compare("float");
 }

@@ -5,13 +5,16 @@
 //! counts. The instructions only add the time the chip spends on calculating.
 
 mod alu;
+mod coprocessor;
 mod execute;
 mod extended;
+mod float;
 mod frame;
 mod memory;
 mod operand;
 
 use alu::Size;
+use coprocessor::Coprocessor;
 
 /// Memory and devices as the processor sees them (REQ-MAC-001).
 ///
@@ -182,6 +185,8 @@ pub struct Cpu {
     dfc: u32,
     /// Control of the caches, which have no effect here.
     cacr: u32,
+    /// The coprocessor for real numbers.
+    float: Coprocessor,
     caar: u32,
     /// The address of the next instruction.
     pub pc: u32,
@@ -249,6 +254,7 @@ impl Cpu {
         self.activity = Activity::Running;
         self.set_sr(flag::S | flag::INTERRUPT_MASK);
         (self.vbr, self.cacr) = (0, 0);
+        self.float = Coprocessor::default();
         self.a[7] = self.load_vector(bus, 0);
         self.pc = self.load_vector(bus, 1);
     }
