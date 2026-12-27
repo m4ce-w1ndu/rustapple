@@ -1,5 +1,7 @@
 //! The machine together with its run state, independent of the window.
 
+use std::fmt;
+
 use rustapple_core::cpu::CpuError;
 use rustapple_core::diagnostic::diagnostic_rom;
 use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
@@ -96,6 +98,17 @@ impl Emulator {
     }
 }
 
+impl fmt::Display for RunState {
+    /// Describes the state for the status line (REQ-UI-005).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Running => write!(f, "Running"),
+            Self::Paused => write!(f, "Paused"),
+            Self::Faulted(fault) => write!(f, "Stopped: {fault}. Press Reset to start again."),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +188,17 @@ mod tests {
         emulator.toggle_pause();
         emulator.reset();
         assert_eq!(emulator.state(), RunState::Paused);
+    }
+
+    /// Checks that the user is told what went wrong and what to do
+    /// (REQ-UI-005).
+    #[test]
+    fn fault_text_is_helpful() {
+        let mut emulator = Emulator::new(&[0; ROM_SIZE]).unwrap();
+        frames_shown(&mut emulator);
+        assert_eq!(
+            emulator.state().to_string(),
+            "Stopped: unsupported opcode $00 at $0000. Press Reset to start again."
+        );
     }
 }
