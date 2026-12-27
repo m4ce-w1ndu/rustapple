@@ -1,0 +1,224 @@
+import { Theme } from "theme.slint";
+
+// Something that can be clicked or reached with the Tab key (REQ-UI-013).
+//
+// The command bar and the tools use IconButton instead, which leaves the
+// keyboard to the emulated machine.
+export component Pressable inherits Rectangle {
+    in property <string> label;
+    in property <bool> chosen;
+    callback clicked();
+
+    out property <bool> has-hover: touch.has-hover;
+    out property <bool> pressed: touch.pressed;
+
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checked: root.chosen;
+    accessible-action-default => { root.clicked(); }
+
+    scope := FocusScope {
+        // Clicking should not leave a focus frame behind.
+        focus-on-click: false;
+
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    @children
+
+    if scope.has-focus: Rectangle {
+        border-radius: root.border-radius;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
+}
+
+// A large choice with an icon and a sentence (REQ-UI-013).
+export component ChoiceCard inherits Pressable {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> note;
+
+    label: root.title;
+    min-height: 100px;
+    // Cards in a row share the width evenly, whatever their texts are.
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: Theme.card-radius;
+    border-width: root.chosen ? 2px : 1px;
+    border-color: root.chosen ? Theme.accent : Theme.border;
+    background: Theme.card;
+
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.pressed ? Theme.pressed : root.has-hover ? Theme.hover : transparent;
+        animate background { duration: Theme.quick; }
+    }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 5px;
+        alignment: start;
+
+        HorizontalLayout {
+            alignment: start;
+
+            Image {
+                source: root.icon;
+                colorize: root.chosen ? Theme.accent : Theme.text-muted;
+                width: 24px;
+                height: 24px;
+            }
+        }
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.text-size;
+            font-weight: 600;
+        }
+
+        Text {
+            text: root.note;
+            color: Theme.text-muted;
+            font-size: Theme.small-text-size;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A row of short choices, of which one is taken (REQ-UI-013).
+export component Segments inherits Rectangle {
+    in property <[string]> choices;
+    in property <int> current;
+    callback selected(index: int);
+
+    height: Theme.control-height;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius;
+    background: Theme.hover;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+
+        for choice[index] in root.choices: Pressable {
+            label: choice;
+            chosen: index == root.current;
+            min-width: 62px;
+            border-radius: Theme.radius;
+            border-width: self.chosen ? 1px : 0px;
+            border-color: Theme.border;
+            background: self.chosen ? Theme.card : self.has-hover ? Theme.hover : transparent;
+            clicked => { root.selected(index); }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+
+                Text {
+                    text: choice;
+                    color: index == root.current ? Theme.text : Theme.text-muted;
+                    font-size: Theme.text-size;
+                    font-weight: index == root.current ? 600 : 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // The accent below the taken choice, as in Fluent's tabs.
+            if index == root.current: Rectangle {
+                y: parent.height - 3px;
+                width: 16px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.accent;
+            }
+        }
+    }
+}
+
+// One setting: icon, name and explanation on the left, its control on the right
+// (REQ-UI-013).
+export component SettingRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> note;
+
+    min-height: 60px;
+    vertical-stretch: 0;
+    border-radius: Theme.card-radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.card;
+
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+
+            Image {
+                source: root.icon;
+                colorize: Theme.text-muted;
+                width: 20px;
+                height: 20px;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.text-size;
+                overflow: elide;
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.text-muted;
+                font-size: Theme.small-text-size;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+
+            HorizontalLayout {
+                spacing: 6px;
+
+                @children
+            }
+        }
+    }
+}
+
+// The heading of a group of settings (REQ-UI-013).
+export component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: Theme.text-size;
+    font-weight: 600;
+    vertical-alignment: bottom;
+    // Closer to what follows than to what came before.
+    min-height: 30px;
+}
