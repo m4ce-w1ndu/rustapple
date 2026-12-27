@@ -2,18 +2,28 @@
 
 RustApple II is an Apple II emulator written in Rust, with a user interface made in Slint. It targets Linux, Windows and macOS, and is laid out so that iOS and Android can follow.
 
-The project is at an early stage. The window, controls and frame loop work, but the processor supports only a few instructions and the display shows a test pattern. It cannot run Apple II software yet. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
+It emulates an Apple II Plus with 64K of memory, a Disk II controller with two drives, colour graphics and sound. It starts DOS 3.3 and runs Applesoft BASIC. Disks can only be read for now, and the Apple IIe is not supported yet. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
 
 ## Building
 
-You need Rust 1.95 or later. On Linux, Slint also needs the development files for fontconfig and xkbcommon.
+You need Rust 1.95 or later. On Linux, you also need the development files for ALSA, fontconfig and xkbcommon.
 
 ```sh
 cargo run -p rustapple-desktop
 cargo test --workspace
 ```
 
-No Apple ROMs or disk images are included.
+## Running
+
+No Apple ROMs or disk images are included. You need the 12K system ROM of an Apple II Plus and, to use disks, the 256 byte ROM of the Disk II controller. Load them with the Load ROM button, or name them on the command line together with up to two disks:
+
+```sh
+cargo run --release -p rustapple-desktop -- apple2plus.rom disk2.rom dos33.dsk
+```
+
+Disk images can be `.dsk`, `.do`, `.po` or `.nib` files. After changing the disk in drive 1, press Restart to start from it.
+
+The Apple II Plus has no lowercase letters. Software written for later models may show punctuation in their place.
 
 ## License
 

@@ -12,13 +12,13 @@ Every entry ends with a status. *Implemented* means the behaviour exists and is 
 
 The core shall emulate the NMOS 6502 used by the Apple II and II Plus, and the 65C02 used by the enhanced Apple IIe. The variant is chosen when the machine is created. Where the two chips differ, the code shall make the difference explicit.
 
-Status: partial. Both variants can be selected and differ in their reset behaviour. Only NOP, INX, BNE, LDA immediate and absolute, LDX immediate, STA absolute and JMP absolute are supported so far.
+Status: implemented. Both processors pass Klaus Dormann's functional tests, which have to be supplied separately. Undocumented NMOS opcodes are reported as faults. Hardware interrupts are missing, since no emulated device raises them yet.
 
 ### REQ-CORE-002: Cycle accounting
 
 Every instruction shall report how many clock cycles it took, including the extra cycles for taken branches and page crossings. Video, sound and disk timing all derive from this count.
 
-Status: implemented for the supported instructions.
+Status: implemented for whole instructions. Devices see an access at the start of its instruction.
 
 ### REQ-CORE-003: Reset
 
@@ -36,19 +36,19 @@ Status: implemented.
 
 The host shall supply the system ROM as bytes. The core shall reject an image of the wrong size with a clear error and shall never look for files itself.
 
-Status: implemented in the core. The desktop frontend always uses the built-in diagnostic ROM and cannot load another yet.
+Status: implemented.
 
 ### REQ-CORE-006: Banked memory
 
 The core shall support the 16K language card and the auxiliary 64K of the Apple IIe, including the switches that select them.
 
-Status: planned.
+Status: partial. The language card works. The auxiliary memory is missing.
 
 ### REQ-CORE-007: Soft switches
 
 Reading or writing a soft switch address shall change the machine state as the hardware does. The display switches at `$C050` to `$C057` respond to reads as well as writes.
 
-Status: partial. The keyboard strobe, speaker and display switches work. The display switches are recorded but do not affect the picture yet, and the Apple IIe switches are missing.
+Status: partial. All switches of the II Plus work except the cassette port, the paddles and the annunciators. The Apple IIe switches are missing.
 
 ### REQ-CORE-008: Frame loop
 
@@ -98,7 +98,7 @@ Status: implemented.
 
 The core shall draw 40 column text, lo-res, hi-res and mixed modes from display memory, followed by 80 column text and the double resolution modes of the Apple IIe.
 
-Status: planned.
+Status: partial. Text, lo-res, hi-res and mixed modes work, using a character set drawn for this project. The Apple IIe modes are missing, and changes made partway down the screen are not shown.
 
 ## Disk
 
@@ -118,7 +118,7 @@ Status: implemented.
 
 The core shall emulate the Disk II controller in slot 6, including the stepper motor, the drive motor and the data latch, so that software can boot from an image.
 
-Status: planned.
+Status: partial. Disks can be read and started from. Writing is missing, so every disk appears write protected.
 
 ### REQ-DISK-004: Saving changes
 
@@ -150,7 +150,7 @@ Status: implemented.
 
 The user shall be able to pick a disk image with the system's file dialog and insert it into a drive.
 
-Status: planned. The button exists and says that loading is not available.
+Status: implemented.
 
 ### REQ-UI-005: Status and errors
 
@@ -174,7 +174,7 @@ Status: implemented.
 
 The frontend shall play the speaker samples on the host's default audio device.
 
-Status: planned. The samples reach the frontend, which discards them.
+Status: implemented.
 
 ### REQ-UI-009: Restart
 
@@ -186,7 +186,7 @@ Status: implemented.
 
 The user shall be able to load a system ROM and a Disk II ROM from files. The program shall also accept ROM and disk image files as command line arguments, so that a file can be opened with it directly.
 
-Status: planned.
+Status: implemented. ROMs have to be chosen again each time the program starts, unless they are named on the command line.
 
 ## Platforms
 
