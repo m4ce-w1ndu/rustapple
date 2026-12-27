@@ -1,0 +1,13 @@
+import { HorizontalBox } from "std-widgets.slint";
+
+// A line of text about the machine and the last action (REQ-UI-005).
+export component StatusBar inherits HorizontalBox {
+    in property <string> message;
+
+    Text {
+        text: root.message;
+        overflow: elide;
+        vertical-alignment: center;
+        accessible-role: text;
+    }
+}

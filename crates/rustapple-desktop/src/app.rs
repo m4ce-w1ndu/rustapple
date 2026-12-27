@@ -52,6 +52,7 @@ impl Session {
     /// Runs the frames that are due and shows the newest one (REQ-CORE-008,
     /// REQ-UI-007).
     fn tick(&mut self, window: &MainWindow, now: Instant) {
+        let state_before = self.emulator.state();
         for _ in 0..self.pacer.frames_due(now) {
             self.emulator
                 .run_frame(&mut self.keys, &mut self.display, &mut self.audio);
@@ -59,7 +60,11 @@ impl Session {
         if let Some(image) = self.display.take() {
             window.set_frame(image);
         }
-        self.show_state(window);
+        // A frame can end in a fault. Checking for a change keeps other
+        // messages in the status line until something happens.
+        if self.emulator.state() != state_before {
+            self.show_state(window);
+        }
     }
 
     /// Handles the Run and Pause button (REQ-UI-003).
@@ -76,14 +81,13 @@ impl Session {
         self.show_state(window);
     }
 
-    /// Updates the controls to match the machine (REQ-UI-003).
-    ///
-    /// Slint ignores a property that is set to its current value, so calling
-    /// this often costs nothing.
+    /// Updates the controls and the status line to match the machine
+    /// (REQ-UI-003, REQ-UI-005).
     fn show_state(&self, window: &MainWindow) {
         let state = self.emulator.state();
         window.set_running(state == RunState::Running);
         window.set_can_run(!matches!(state, RunState::Faulted(_)));
+        window.set_status(slint::format!("{state}"));
     }
 }
 
@@ -118,6 +122,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     let session = Rc::new(RefCell::new(Session::new()));
 
+    session.borrow().show_state(&window);
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
 

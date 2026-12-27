@@ -1,6 +1,7 @@
 import { VerticalBox } from "std-widgets.slint";
 import { ControlBar } from "components/control_bar.slint";
 import { Display } from "components/display.slint";
+import { StatusBar } from "components/status_bar.slint";
 
 // The main window of the desktop frontend (REQ-UI-001).
 export component MainWindow inherits Window {
@@ -9,6 +10,8 @@ export component MainWindow inherits Window {
     // The state of the machine, used to label and enable the controls.
     in property <bool> running;
     in property <bool> can-run: true;
+    // The text of the status line (REQ-UI-005).
+    in property <string> status;
 
     callback toggle-pause();
     callback reset();
@@ -31,6 +34,11 @@ export component MainWindow inherits Window {
         Display {
             vertical-stretch: 1;
             frame: root.frame;
+        }
+
+        StatusBar {
+            vertical-stretch: 0;
+            message: root.status;
         }
     }
 }
