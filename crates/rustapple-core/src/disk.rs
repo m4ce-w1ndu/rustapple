@@ -7,7 +7,7 @@ pub mod hard_disk;
 use std::error::Error;
 use std::fmt;
 
-use encoding::encode_track;
+use encoding::{decode_track, encode_track};
 
 /// Tracks on a standard 5.25 inch disk.
 const TRACKS: usize = 35;
@@ -95,6 +95,11 @@ impl Error for DiskSizeError {}
 pub struct DiskImage {
     format: DiskFormat,
     data: Vec<u8>,
+    write_protected: bool,
+    /// Whether the data has changed since the host last had it.
+    is_changed: bool,
+    /// Whether something was written that this format cannot hold.
+    has_lost_data: bool,
 }
 
 impl DiskImage {
@@ -111,7 +116,13 @@ impl DiskImage {
                 actual: data.len(),
             });
         }
-        Ok(Self { format, data })
+        Ok(Self {
+            format,
+            data,
+            write_protected: false,
+            is_changed: false,
+            has_lost_data: false,
+        })
     }
 
     /// Returns the layout of the image (REQ-DISK-001).
@@ -123,6 +134,64 @@ impl DiskImage {
     /// REQ-DISK-004).
     pub fn as_bytes(&self) -> &[u8] {
         &self.data
+    }
+
+    /// Says whether the disk refuses to be written (REQ-DISK-004).
+    pub fn is_write_protected(&self) -> bool {
+        self.write_protected
+    }
+
+    /// Covers or opens the notch that allows writing (REQ-DISK-004).
+    pub fn set_write_protected(&mut self, protected: bool) {
+        self.write_protected = protected;
+    }
+
+    /// Says whether the host should save the image (REQ-DISK-004).
+    pub fn is_changed(&self) -> bool {
+        self.is_changed
+    }
+
+    /// Notes that the host has saved the image (REQ-DISK-004).
+    pub fn mark_saved(&mut self) {
+        self.is_changed = false;
+    }
+
+    /// Says whether a program has written something that a sector image cannot
+    /// hold, such as a copy-protected track (REQ-DISK-004).
+    pub fn has_lost_data(&self) -> bool {
+        self.has_lost_data
+    }
+
+    /// Takes over a track that has been written (REQ-DISK-004).
+    ///
+    /// For sector images the track is decoded. Sectors that cannot be read keep
+    /// their old contents, since the image has no way to store the raw bytes.
+    fn store_track(&mut self, track: usize, bytes: &[u8]) {
+        let size = self.data.len() / TRACKS;
+        let data = &mut self.data[track * size..(track + 1) * size];
+        let order = match self.format {
+            DiskFormat::DosOrder => &DOS_ORDER,
+            DiskFormat::ProDosOrder => &PRODOS_ORDER,
+            DiskFormat::Nibble => {
+                if data != bytes {
+                    data.copy_from_slice(bytes);
+                    self.is_changed = true;
+                }
+                return;
+            }
+        };
+        for (sector, place) in decode_track(track as u8, bytes).iter().zip(order) {
+            let Some(sector) = sector else {
+                self.has_lost_data = true;
+                continue;
+            };
+            let start = usize::from(*place) * SECTOR_SIZE;
+            let old = &mut data[start..start + SECTOR_SIZE];
+            if old != sector {
+                old.copy_from_slice(sector);
+                self.is_changed = true;
+            }
+        }
     }
 
     /// Returns a track as the bytes that pass under the drive head
@@ -143,6 +212,9 @@ impl DiskImage {
     }
 }
 
+/// How far behind the head an old marker is looked for, in bytes.
+const MARKER_REACH: usize = 24;
+
 /// The innermost position of the head, in half tracks.
 const LAST_HALF_TRACK: u8 = (TRACKS as u8 - 1) * 2;
 
@@ -154,6 +226,8 @@ pub struct DiskDrive {
     half_track: u8,
     /// The encoded track under the head, or empty if it has to be read again.
     track: Vec<u8>,
+    /// Whether the track has been written and the image does not know it yet.
+    track_changed: bool,
     /// Index of the byte under the head.
     position: usize,
 }
@@ -162,20 +236,53 @@ impl DiskDrive {
     /// Inserts a disk and returns the one it replaces, if any
     /// (REQ-DISK-002).
     pub fn insert(&mut self, disk: DiskImage) -> Option<DiskImage> {
-        self.track.clear();
+        self.leave_track();
         self.disk.replace(disk)
     }
 
     /// Takes the disk out and returns it, leaving the drive empty
     /// (REQ-DISK-002, REQ-DISK-004).
     pub fn eject(&mut self) -> Option<DiskImage> {
-        self.track.clear();
+        self.leave_track();
         self.disk.take()
     }
 
     /// Returns the inserted disk, if any (REQ-DISK-002).
     pub fn disk(&self) -> Option<&DiskImage> {
         self.disk.as_ref()
+    }
+
+    /// Returns the inserted disk with everything that has been written so far
+    /// (REQ-DISK-002, REQ-DISK-004).
+    pub fn disk_mut(&mut self) -> Option<&mut DiskImage> {
+        self.store_track();
+        self.disk.as_mut()
+    }
+
+    /// Brings the image up to date with the track under the head
+    /// (REQ-DISK-004).
+    ///
+    /// The track itself stays as it was written, because the program may be in
+    /// the middle of it.
+    fn store_track(&mut self) {
+        if !std::mem::take(&mut self.track_changed) {
+            return;
+        }
+        if let Some(disk) = &mut self.disk {
+            disk.store_track(usize::from(self.half_track / 2), &self.track);
+        }
+    }
+
+    /// Stores the track and forgets it, so that it is read again
+    /// (REQ-DISK-003, REQ-DISK-004).
+    fn leave_track(&mut self) {
+        self.store_track();
+        self.track.clear();
+    }
+
+    /// Says whether the disk refuses to be written (REQ-DISK-004).
+    fn is_write_protected(&self) -> bool {
+        self.disk.as_ref().is_none_or(DiskImage::is_write_protected)
     }
 
     /// Moves the head after a change of the stepper magnets (REQ-DISK-003).
@@ -189,27 +296,71 @@ impl DiskDrive {
         // Adding three is the same as going back one, without going below zero.
         let outward = is_on(self.half_track + 3);
         let previous = self.half_track;
+        let mut position = previous;
         if inward && !outward && self.half_track < LAST_HALF_TRACK {
-            self.half_track += 1;
+            position += 1;
         } else if outward && !inward {
             // At track zero the head hits a stop.
-            self.half_track = self.half_track.saturating_sub(1);
+            position = position.saturating_sub(1);
         }
-        if self.half_track / 2 != previous / 2 {
-            self.track.clear();
+        if position / 2 != previous / 2 {
+            // What was written belongs to the old track.
+            self.leave_track();
         }
+        self.half_track = position;
     }
 
     /// Turns the disk by one byte and returns what is under the head
     /// (REQ-DISK-003).
     fn next_byte(&mut self) -> Option<u8> {
+        self.turn()?;
+        Some(self.track[self.position])
+    }
+
+    /// Moves the head to the next byte, unless there is no disk
+    /// (REQ-DISK-003).
+    fn turn(&mut self) -> Option<()> {
         let disk = self.disk.as_ref()?;
         if self.track.is_empty() {
             self.track = disk.track(usize::from(self.half_track / 2));
         }
         // Tracks can differ in length, so the position may be past the end.
         self.position = (self.position + 1) % self.track.len();
-        Some(self.track[self.position])
+        Some(())
+    }
+
+    /// Turns the disk by one byte and writes it (REQ-DISK-004).
+    ///
+    /// A protected disk turns as well but keeps its contents.
+    fn write_byte(&mut self, byte: u8) {
+        if self.turn().is_some() && !self.is_write_protected() {
+            self.track[self.position] = byte;
+            self.track_changed = true;
+        }
+    }
+
+    /// Erases the start of a sector's data shortly before the head
+    /// (REQ-DISK-004).
+    ///
+    /// Programs rewrite the data of a sector right behind its header. On a real
+    /// disk they always hit the same place. Here the head can be a few bytes
+    /// late, since it moves in whole bytes, and the old start marker would
+    /// survive in front of the new one.
+    fn erase_old_marker(&mut self) {
+        let length = self.track.len();
+        if length < MARKER_REACH || self.is_write_protected() {
+            return;
+        }
+        let marker = [0xD5, 0xAA, 0xAD];
+        let at = |back: usize| (self.position + length - back) % length;
+        let found = (2..MARKER_REACH)
+            .find(|back| (0..3).all(|index| self.track[at(back - index)] == marker[index]));
+        for back in 0..=found.unwrap_or(0) {
+            if found.is_some() {
+                let place = at(back);
+                self.track[place] = 0xFF;
+            }
+        }
     }
 }
 
@@ -244,6 +395,53 @@ mod tests {
                 actual: 143_360,
             })
         );
+    }
+
+    /// Checks that a written track ends up in the image when the head leaves,
+    /// for each format, and that protection holds (REQ-DISK-004).
+    #[test]
+    fn written_tracks_reach_the_image() {
+        for format in [
+            DiskFormat::DosOrder,
+            DiskFormat::ProDosOrder,
+            DiskFormat::Nibble,
+        ] {
+            let old = DiskImage::new(format, vec![0; format.image_size()]).unwrap();
+            let new = DiskImage::new(format, vec![0xD6; format.image_size()]).unwrap();
+            for protected in [false, true] {
+                let mut drive = DiskDrive::default();
+                let mut disk = old.clone();
+                disk.set_write_protected(protected);
+                drive.insert(disk);
+                for byte in new.track(0) {
+                    drive.write_byte(byte);
+                }
+                // On to track one.
+                drive.step(0b0010);
+                drive.step(0b0100);
+                assert_eq!(drive.half_track, 2);
+                let disk = drive.eject().unwrap();
+                assert_eq!(disk.is_changed(), !protected);
+                assert!(!disk.has_lost_data());
+                let expected = if protected { 0 } else { 0xD6 };
+                assert_eq!(disk.as_bytes()[..4096], [expected; 4096]);
+                assert_eq!(disk.as_bytes()[format.image_size() - 1], 0);
+            }
+        }
+    }
+
+    /// Checks that a track without sectors is reported and changes nothing
+    /// (REQ-DISK-004).
+    #[test]
+    fn unreadable_tracks_are_reported() {
+        let image = DiskImage::new(DiskFormat::DosOrder, vec![7; 143_360]).unwrap();
+        let mut drive = DiskDrive::default();
+        drive.insert(image);
+        for _ in 0..7000 {
+            drive.write_byte(0xFF);
+        }
+        let disk = drive.disk_mut().unwrap();
+        assert!(disk.has_lost_data() && !disk.is_changed());
     }
 
     /// Checks inserting, replacing and ejecting a disk (REQ-DISK-002).

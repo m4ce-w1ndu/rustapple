@@ -102,52 +102,138 @@ fn push_sector_data(output: &mut Vec<u8>, data: &[u8]) {
     output.push(DISK_BYTES[usize::from(previous)]);
 }
 
+/// The value of every disk byte, or `NOT_A_VALUE`.
+const VALUES: [u8; 256] = values();
+
+/// Marks bytes that do not stand for a six-bit value.
+const NOT_A_VALUE: u8 = 0xFF;
+
+/// Turns the table of disk bytes around (REQ-DISK-004).
+const fn values() -> [u8; 256] {
+    let mut table = [NOT_A_VALUE; 256];
+    let mut value = 0;
+    while value < DISK_BYTES.len() {
+        table[DISK_BYTES[value] as usize] = value as u8;
+        value += 1;
+    }
+    table
+}
+
+/// Disk bytes in the data field of a sector, with its checksum.
+const DATA_FIELD_SIZE: usize = LOW_BITS_SIZE + SECTOR_SIZE + 1;
+
+/// How far behind its header a sector's data can start.
+///
+/// Programs give up after about 32 bytes. The markers and a longer gap are
+/// allowed for.
+const DATA_SEARCH: usize = 48;
+
+/// Finds the sectors on a track and returns their contents by their number in
+/// the header (REQ-DISK-004).
+///
+/// The track is a ring, so a sector may continue at its start. A sector that is
+/// missing or damaged is left out.
+pub(super) fn decode_track(track: u8, ring: &[u8]) -> [Option<[u8; SECTOR_SIZE]>; SECTORS] {
+    let mut sectors = [None; SECTORS];
+    if ring.is_empty() {
+        return sectors;
+    }
+    let at = |position: usize| ring[position % ring.len()];
+    let has = |position, marker: [u8; 3]| (0..3).all(|i| at(position + i) == marker[i]);
+    for start in 0..ring.len() {
+        if !has(start, [0xD5, 0xAA, 0x96]) {
+            continue;
+        }
+        let header = |index: usize| {
+            let position = start + 3 + index * 2;
+            (at(position) << 1 | 1) & at(position + 1)
+        };
+        let [volume, found, number, sum] = [0, 1, 2, 3].map(header);
+        if volume ^ found ^ number != sum || found != track || usize::from(number) >= SECTORS {
+            continue;
+        }
+        // A rewritten sector can leave the start of the old one in front of it,
+        // so the search goes on until the checksum is right.
+        let data = (start + 11..start + 11 + DATA_SEARCH)
+            .filter(|position| has(*position, [0xD5, 0xAA, 0xAD]))
+            .find_map(|position| decode_sector_data(|index| at(position + 3 + index)));
+        if data.is_some() {
+            sectors[usize::from(number)] = data;
+        }
+    }
+    sectors
+}
+
+/// Turns 343 disk bytes back into a sector, or into nothing if the checksum is
+/// wrong (REQ-DISK-004).
+///
+/// This undoes what `push_sector_data` does.
+fn decode_sector_data(disk_byte: impl Fn(usize) -> u8) -> Option<[u8; SECTOR_SIZE]> {
+    let mut values = [0; DATA_FIELD_SIZE];
+    let mut previous = 0;
+    for (index, entry) in values.iter_mut().enumerate() {
+        let value = VALUES[usize::from(disk_byte(index))];
+        if value == NOT_A_VALUE {
+            return None;
+        }
+        previous ^= value;
+        *entry = previous;
+    }
+    if values[DATA_FIELD_SIZE - 1] != 0 {
+        return None;
+    }
+    Some(std::array::from_fn(|index| {
+        let low = values[index % LOW_BITS_SIZE] >> (index / LOW_BITS_SIZE * 2);
+        values[LOW_BITS_SIZE + index] << 2 | (low & 0x01) << 1 | (low & 0x02) >> 1
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Decodes sector data the way DOS does, and checks the checksum
-    /// (REQ-MAINT-002).
-    fn decode(disk_bytes: &[u8]) -> Vec<u8> {
-        let mut previous = 0;
-        let values: Vec<u8> = disk_bytes
-            .iter()
-            .map(|byte| {
-                let value = DISK_BYTES.iter().position(|entry| entry == byte).unwrap();
-                previous ^= value as u8;
-                previous
-            })
-            .collect();
-        assert_eq!(values[342], 0, "the checksum should cancel out");
-        (0..SECTOR_SIZE)
-            .map(|index| {
-                let low = values[index % LOW_BITS_SIZE] >> (index / LOW_BITS_SIZE * 2);
-                values[LOW_BITS_SIZE + index] << 2 | (low & 0x01) << 1 | (low & 0x02) >> 1
-            })
+    /// Returns a track with different bytes in every sector (REQ-MAINT-002).
+    fn sectors() -> Vec<u8> {
+        (0..SECTORS * SECTOR_SIZE)
+            .map(|index| (index * 7 + index / SECTOR_SIZE) as u8)
             .collect()
     }
 
     /// Checks that a sector is found under its own header and decodes to the
-    /// original bytes (REQ-DISK-003).
+    /// original bytes, wherever the track starts (REQ-DISK-003, REQ-DISK-004).
     #[test]
-    fn encoded_sector_can_be_read_back() {
-        let sectors: Vec<u8> = (0..SECTORS * SECTOR_SIZE)
-            .map(|index| (index * 7 + index / SECTOR_SIZE) as u8)
-            .collect();
-        let mut order = [0; SECTORS];
-        order[1] = 7;
-        let track = encode_track(17, &sectors, &order);
-
+    fn encoded_track_can_be_read_back() {
+        let sectors = sectors();
+        let order = std::array::from_fn(|index| (index as u8 * 7) % 16);
+        let mut track = encode_track(17, &sectors, &order);
         // Volume 254, track 17, sector 1 and their checksum.
         let header = [
             0xD5, 0xAA, 0x96, 0xFF, 0xFE, 0xAA, 0xBB, 0xAA, 0xAB, 0xFF, 0xEE,
         ];
-        let found = track
-            .windows(header.len())
-            .position(|window| window == header)
-            .unwrap();
-        // Skip the header, its end marker, the gap and the data marker.
-        let data = found + header.len() + 3 + 6 + 3;
-        assert_eq!(decode(&track[data..data + 343]), sectors[0x700..0x800]);
+        assert!(track.windows(header.len()).any(|window| window == header));
+
+        for turn in [0, 200, 1000] {
+            track.rotate_left(turn);
+            for (found, place) in decode_track(17, &track).iter().zip(order) {
+                let start = usize::from(place) * SECTOR_SIZE;
+                assert_eq!(found.unwrap(), sectors[start..start + SECTOR_SIZE]);
+            }
+        }
+        // Headers of another track do not count.
+        assert!(decode_track(16, &track).iter().all(Option::is_none));
+    }
+
+    /// Checks that a damaged sector is left out and does not affect the others
+    /// (REQ-DISK-004).
+    #[test]
+    fn damaged_sector_is_left_out() {
+        let order = std::array::from_fn(|index| index as u8);
+        let mut track = encode_track(0, &sectors(), &order);
+        // Somewhere in the data of sector 0.
+        track[100] = if track[100] == 0x96 { 0x97 } else { 0x96 };
+        let found = decode_track(0, &track);
+        assert!(found[0].is_none());
+        assert!(found[1..].iter().all(Option::is_some));
+        assert!(decode_track(0, &[]).iter().all(Option::is_none));
     }
 }

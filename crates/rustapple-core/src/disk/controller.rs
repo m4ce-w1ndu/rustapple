@@ -41,8 +41,7 @@ impl Error for BootRomSizeError {}
 /// The controller card and its two drives (REQ-DISK-002, REQ-DISK-003).
 ///
 /// The card is modelled one disk byte at a time. The hardware works on bits,
-/// which only matters for some forms of copy protection. All disks count as
-/// write protected until writing is supported (REQ-DISK-004).
+/// which only matters for some forms of copy protection.
 #[derive(Debug, Clone)]
 pub struct DiskController {
     drives: [DiskDrive; 2],
@@ -60,8 +59,13 @@ pub struct DiskController {
     latch: u8,
     /// Whether the program has not seen the byte in the latch yet.
     latch_is_new: bool,
-    /// The switch called Q6, which chooses between data and status.
+    /// The switch called Q6. While reading it chooses between data and status,
+    /// and while writing it lets the program fill the latch.
     status_selected: bool,
+    /// The switch called Q7, which turns writing on.
+    is_writing: bool,
+    /// The byte that the program wants written next.
+    write_latch: Option<u8>,
 }
 
 impl Default for DiskController {
@@ -78,6 +82,8 @@ impl Default for DiskController {
             latch: 0,
             latch_is_new: false,
             status_selected: false,
+            is_writing: false,
+            write_latch: None,
         }
     }
 }
@@ -132,6 +138,8 @@ impl DiskController {
         self.motor_on = false;
         self.spin_down = 0;
         self.status_selected = false;
+        self.is_writing = false;
+        self.write_latch = None;
     }
 
     /// Says whether the selected drive's disk is turning (REQ-DISK-003).
@@ -148,6 +156,10 @@ impl DiskController {
         if !self.motor_on {
             self.spin_down = self.spin_down.saturating_sub(cycles);
         }
+        // While writing, the program sets the pace with every byte it stores.
+        if self.is_writing {
+            return;
+        }
         self.byte_cycles += cycles;
         while self.byte_cycles >= CYCLES_PER_BYTE {
             self.byte_cycles -= CYCLES_PER_BYTE;
@@ -159,10 +171,11 @@ impl DiskController {
     }
 
     /// Applies an access to one of the card's 16 addresses and returns the
-    /// value on the bus (REQ-CORE-007, REQ-DISK-003).
+    /// value on the bus (REQ-CORE-007, REQ-DISK-003, REQ-DISK-004).
     ///
-    /// The switches react to reads and writes alike.
-    pub fn access(&mut self, address: u16) -> u8 {
+    /// The switches react to reads and writes alike. `value` is what the
+    /// processor writes, or nothing for a read.
+    pub fn access(&mut self, address: u16, value: Option<u8>) -> u8 {
         let on = address & 0x01 != 0;
         match address & 0x0F {
             offset @ 0x0..=0x7 => {
@@ -186,11 +199,41 @@ impl DiskController {
             0x9 => self.motor_on = true,
             offset @ (0xA | 0xB) => self.selected = usize::from(offset - 0xA),
             0xC | 0xD => self.status_selected = on,
-            // Q7, which starts writing, has no effect yet.
-            _ => {}
+            _ => self.set_writing(on),
+        }
+        if self.is_writing {
+            self.write(value);
         }
         // Only even addresses put the card's data on the bus.
         if on { 0 } else { self.read_latch() }
+    }
+
+    /// Turns writing on or off (REQ-DISK-004).
+    fn set_writing(&mut self, on: bool) {
+        if on && !self.is_writing {
+            self.drives[self.selected].erase_old_marker();
+        }
+        self.is_writing = on;
+        self.write_latch = None;
+        self.byte_cycles = 0;
+        self.latch_is_new = false;
+    }
+
+    /// Fills the latch or sends it to the disk (REQ-DISK-004).
+    ///
+    /// A program stores a byte with one access and starts it on its way with
+    /// the next. Sync bytes take longer than others, but the disk is modelled
+    /// in whole bytes, so all of them count the same.
+    fn write(&mut self, value: Option<u8>) {
+        if self.status_selected {
+            if value.is_some() {
+                self.write_latch = value;
+            }
+        } else if let Some(byte) = self.write_latch.take()
+            && self.is_spinning()
+        {
+            self.drives[self.selected].write_byte(byte);
+        }
     }
 
     /// Reads the data latch or the write protect status (REQ-DISK-003).
@@ -200,7 +243,9 @@ impl DiskController {
     /// first read has the same effect: no byte is seen twice.
     fn read_latch(&mut self) -> u8 {
         if self.status_selected {
-            return 0x80;
+            // Bit 7 reports a covered notch.
+            let protected = self.drives[self.selected].is_write_protected();
+            return if protected { 0x80 } else { 0 };
         }
         if std::mem::take(&mut self.latch_is_new) {
             self.latch
@@ -238,12 +283,12 @@ mod tests {
     #[test]
     fn bytes_arrive_at_disk_speed() {
         let mut card = card_with_disk();
-        card.access(0xC0E9);
+        card.access(0xC0E9, None);
         card.advance(31);
-        assert_eq!(card.access(0xC0EC) & 0x80, 0);
+        assert_eq!(card.access(0xC0EC, None) & 0x80, 0);
         card.advance(1);
-        assert_eq!(card.access(0xC0EC), 0x80);
-        assert_eq!(card.access(0xC0EC) & 0x80, 0);
+        assert_eq!(card.access(0xC0EC, None), 0x80);
+        assert_eq!(card.access(0xC0EC, None) & 0x80, 0);
     }
 
     /// Checks that the head moves only while the motor runs (REQ-DISK-003).
@@ -251,14 +296,14 @@ mod tests {
     fn stepping_needs_the_motor() {
         let mut card = card_with_disk();
         for (motor, expected) in [(0xC0E8, 0x80), (0xC0E9, 0x81)] {
-            card.access(motor);
+            card.access(motor, None);
             // Magnets one and two in turn, which is one whole track.
             for address in [0xC0E3, 0xC0E2, 0xC0E5, 0xC0E4] {
-                card.access(address);
+                card.access(address, None);
             }
-            card.access(0xC0E9);
+            card.access(0xC0E9, None);
             card.advance(CYCLES_PER_BYTE);
-            assert_eq!(card.access(0xC0EC), expected);
+            assert_eq!(card.access(0xC0EC, None), expected);
         }
     }
 
@@ -267,8 +312,8 @@ mod tests {
     #[test]
     fn disk_spins_down_after_a_second() {
         let mut card = card_with_disk();
-        card.access(0xC0E9);
-        card.access(0xC0E8);
+        card.access(0xC0E9, None);
+        card.access(0xC0E8, None);
         card.advance(SPIN_DOWN_CYCLES - 1);
         assert!(card.is_spinning());
         card.advance(1);
@@ -278,10 +323,45 @@ mod tests {
     /// Checks that the status switch reports write protection
     /// (REQ-DISK-003).
     #[test]
-    fn disks_are_write_protected() {
+    fn write_protection_is_reported() {
         let mut card = card_with_disk();
-        card.access(0xC0ED);
-        assert_eq!(card.access(0xC0EE), 0x80);
+        card.access(0xC0ED, None);
+        assert_eq!(card.access(0xC0EE, None), 0);
+        card.drive_mut(0)
+            .disk_mut()
+            .unwrap()
+            .set_write_protected(true);
+        assert_eq!(card.access(0xC0EE, None), 0x80);
+        // An empty drive counts as protected.
+        card.access(0xC0EB, None);
+        assert_eq!(card.access(0xC0EE, None), 0x80);
+    }
+
+    /// Checks that bytes are written in the usual rhythm of a program and can be
+    /// read back after a turn (REQ-DISK-004).
+    #[test]
+    fn bytes_are_written_and_read_back() {
+        let mut card = card_with_disk();
+        card.access(0xC0E9, None);
+        card.access(0xC0ED, None);
+        card.access(0xC0EE, None);
+        card.access(0xC0EF, Some(0xFF));
+        card.access(0xC0EC, None);
+        for byte in [0xD5, 0xAA] {
+            card.advance(CYCLES_PER_BYTE);
+            card.access(0xC0ED, Some(byte));
+            card.access(0xC0EC, None);
+        }
+        card.access(0xC0EE, None);
+        let bytes: Vec<_> = (0..6656)
+            .map(|_| {
+                card.advance(CYCLES_PER_BYTE);
+                card.access(0xC0EC, None)
+            })
+            .collect();
+        assert_eq!(bytes[6653..], [0xFF, 0xD5, 0xAA]);
+        assert_eq!(bytes[0], 0x80);
+        assert!(card.drive_mut(0).disk_mut().unwrap().is_changed());
     }
 
     /// Checks that the light follows the motor and the selected drive
@@ -290,9 +370,9 @@ mod tests {
     fn active_drive_is_reported() {
         let mut card = card_with_disk();
         assert_eq!(card.active_drive(), None);
-        card.access(0xC0E9);
+        card.access(0xC0E9, None);
         assert_eq!(card.active_drive(), Some(0));
-        card.access(0xC0EB);
+        card.access(0xC0EB, None);
         assert_eq!(card.active_drive(), Some(1));
     }
 }

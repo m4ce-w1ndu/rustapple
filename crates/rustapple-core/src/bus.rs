@@ -196,7 +196,7 @@ impl SystemBus {
             CardKind::Empty => None,
             CardKind::HardDisk => self.hard_disk.access(address, value),
             CardKind::DiskII => {
-                let result = self.disk.access(address);
+                let result = self.disk.access(address, value);
                 // Only the even addresses return data, and writes return none.
                 (address & 1 == 0 && value.is_none()).then_some(result)
             }
