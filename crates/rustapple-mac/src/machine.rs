@@ -195,6 +195,11 @@ mod tests {
         machine.bus.write_byte(0x2_0000, 0xA5);
         assert_eq!(machine.bus.read_byte(0x12_0000), 0xA5);
         assert_eq!(machine.bus.clock.seconds, 101);
+        // This difference tells the system that there is a SCSI port.
+        assert_ne!(
+            machine.bus.read_word(0x42_0000),
+            machine.bus.read_word(0x44_0000)
+        );
     }
 
     /// Checks that the pointer is only moved once the system has prepared it

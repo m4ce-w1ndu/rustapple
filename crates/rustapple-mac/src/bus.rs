@@ -74,7 +74,9 @@ enum Region {
     Floppy,
     Scsi,
     Via,
-    /// Nothing, or a device that does not exist yet.
+    /// The part of the ROM's area that it does not fill.
+    BehindRom,
+    /// Nothing.
     Empty,
 }
 
@@ -232,9 +234,8 @@ impl SystemBus {
         match address >> 20 {
             0x0..=0x3 if has_overlay => Region::Rom,
             0x0..=0x3 => Region::Ram,
-            // The ROM is not repeated. The system takes a repetition as a sign
-            // of a machine without a SCSI port.
             0x4 if address & 0xF_FFFF < ROM_SIZE as u32 => Region::Rom,
+            0x4 => Region::BehindRom,
             0x5 if address & 0x8_0000 != 0 => Region::Scsi,
             0x6 | 0x7 if has_overlay => Region::Ram,
             0x8 | 0x9 => Region::SerialRead,
@@ -290,6 +291,9 @@ impl Bus for SystemBus {
                 (_, true) => 0,
                 (channel, false) => self.serial.read_control(channel),
             },
+            // The system reads two places here. If both are the same, it takes the
+            // machine for one without a SCSI port.
+            Region::BehindRom => (address >> 17) as u8,
             Region::SerialWrite | Region::Empty => 0xFF,
         }
     }
@@ -328,7 +332,7 @@ impl Bus for SystemBus {
                     self.serial.write_control(channel, value);
                 }
             }
-            Region::Rom | Region::SerialRead | Region::Empty => {}
+            Region::Rom | Region::BehindRom | Region::SerialRead | Region::Empty => {}
         }
     }
 

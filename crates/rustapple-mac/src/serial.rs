@@ -1,6 +1,11 @@
 //! The serial controller, of which only the part for the mouse exists
 //! (REQ-MAC-009, REQ-MAC-010).
 
+/// Status bits that say that the transmitter takes a byte, and that it has sent
+/// everything.
+const IS_EMPTY: u8 = 0x04;
+const IS_SENT: u8 = 0x40;
+
 /// One of the two channels (REQ-MAC-010).
 #[derive(Debug, Clone, Default)]
 struct Channel {
@@ -17,6 +22,19 @@ impl Channel {
     /// (REQ-MAC-009).
     fn is_pending(&self) -> bool {
         self.latched.is_some() && self.registers[1] & 0x01 != 0
+    }
+
+    /// Returns the state of the lines and of the transmitter (REQ-MAC-009,
+    /// REQ-MAC-010).
+    ///
+    /// Everything is sent at once. A network without other members is always
+    /// quiet, which the chip shows by looking for the start of a packet. Without
+    /// that, AppleTalk would wait forever to send one.
+    fn status(&self) -> u8 {
+        let carrier = u8::from(self.latched.unwrap_or(self.has_carrier)) << 3;
+        let uses_packets = self.registers[4] & 0x30 == 0x20;
+        let is_quiet = u8::from(uses_packets) << 4;
+        IS_SENT | IS_EMPTY | carrier | is_quiet
     }
 }
 
@@ -61,8 +79,7 @@ impl Serial {
         let register = std::mem::take(&mut self.pointer);
         let own = &self.channels[channel];
         match register {
-            // Ready to send, and the line of the mouse.
-            0 | 4 => 0x04 | u8::from(own.latched.unwrap_or(own.has_carrier)) << 3,
+            0 | 4 => own.status(),
             1 | 5 => 0x07,
             // The second channel adds the reason to its answer.
             2 if channel == 1 => {
@@ -130,5 +147,16 @@ mod tests {
         assert_eq!(serial.read_control(0) & 0x08, 0);
         serial.write_control(0, 0x10);
         assert!(!serial.is_interrupting());
+    }
+
+    /// Checks that a network is quiet and that ordinary connections do not claim
+    /// to be one (REQ-MAC-010).
+    #[test]
+    fn network_is_quiet() {
+        let mut serial = Serial::default();
+        assert_eq!(serial.read_control(1), IS_SENT | IS_EMPTY);
+        serial.write_control(1, 4);
+        serial.write_control(1, 0x20);
+        assert_eq!(serial.read_control(1), IS_SENT | IS_EMPTY | 0x10);
     }
 }
