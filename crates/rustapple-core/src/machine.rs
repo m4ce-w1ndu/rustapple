@@ -1,9 +1,10 @@
 //! The complete emulated computer.
 
 use crate::bus::SystemBus;
-use crate::cpu::{Cpu, CpuVariant};
+use crate::cpu::{Cpu, CpuError, CpuVariant};
 use crate::disk::DiskDrive;
 use crate::memory::RomSizeError;
+use crate::timing::CYCLES_PER_FRAME;
 
 /// Settings chosen when a machine is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +39,8 @@ pub struct Machine {
     pub drives: [DiskDrive; 2],
     /// Cycles executed since the machine was created.
     cycles: u64,
+    /// The cycle count at which the current frame ends.
+    frame_end: u64,
 }
 
 impl Machine {
@@ -55,6 +58,7 @@ impl Machine {
             bus,
             drives: Default::default(),
             cycles: 0,
+            frame_end: 0,
         };
         machine.reset();
         Ok(machine)
@@ -68,6 +72,9 @@ impl Machine {
     pub fn reset(&mut self) {
         let cycles = self.cpu.reset(&mut self.bus);
         self.advance(cycles);
+        // Start a new frame here, so that a frame cut short by a fault is not
+        // made up for later.
+        self.frame_end = self.cycles;
     }
 
     /// Returns the cycles executed since the machine was created
@@ -80,6 +87,22 @@ impl Machine {
     fn advance(&mut self, cycles: u32) {
         self.cycles += u64::from(cycles);
         self.bus.speaker.advance(cycles);
+    }
+
+    /// Executes instructions until one frame's worth of cycles has passed
+    /// (REQ-CORE-008).
+    ///
+    /// The end of the frame is a fixed point in time. If the last instruction
+    /// passes it, the next frame starts late and is shorter, so no cycles are
+    /// gained or lost.
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn run_frame_cycles(&mut self) -> Result<(), CpuError> {
+        self.frame_end += u64::from(CYCLES_PER_FRAME);
+        while self.cycles < self.frame_end {
+            let cycles = self.cpu.step(&mut self.bus)?;
+            self.advance(cycles);
+        }
+        Ok(())
     }
 }
 
@@ -108,5 +131,19 @@ mod tests {
         assert_eq!(machine.cpu.pc, 0xD000);
         assert_eq!(machine.bus.memory.read(0x0300), 0x99);
         assert_eq!(machine.cycles(), 14);
+    }
+
+    /// Checks that instructions crossing a frame's end do not change the
+    /// average speed (REQ-CORE-008).
+    #[test]
+    fn frames_do_not_drift() {
+        // A jump to itself takes three cycles, which does not divide 17,030.
+        let mut machine = machine_with(&[0x4C, 0x00, 0xD0]);
+        let start = machine.cycles();
+        for _ in 0..100 {
+            machine.run_frame_cycles().unwrap();
+        }
+        let elapsed = machine.cycles() - start;
+        assert!((1_703_000..1_703_003).contains(&elapsed));
     }
 }
