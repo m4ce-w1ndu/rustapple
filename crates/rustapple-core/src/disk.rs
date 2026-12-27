@@ -105,6 +105,34 @@ impl DiskImage {
     }
 }
 
+/// One disk drive, which may hold a disk (REQ-DISK-002).
+///
+/// The head position and motor belong here too, and will be added with the
+/// controller that moves them (REQ-DISK-003).
+#[derive(Debug, Clone, Default)]
+pub struct DiskDrive {
+    disk: Option<DiskImage>,
+}
+
+impl DiskDrive {
+    /// Inserts a disk and returns the one it replaces, if any
+    /// (REQ-DISK-002).
+    pub fn insert(&mut self, disk: DiskImage) -> Option<DiskImage> {
+        self.disk.replace(disk)
+    }
+
+    /// Takes the disk out and returns it, leaving the drive empty
+    /// (REQ-DISK-002, REQ-DISK-004).
+    pub fn eject(&mut self) -> Option<DiskImage> {
+        self.disk.take()
+    }
+
+    /// Returns the inserted disk, if any (REQ-DISK-002).
+    pub fn disk(&self) -> Option<&DiskImage> {
+        self.disk.as_ref()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,5 +164,19 @@ mod tests {
                 actual: 143_360,
             })
         );
+    }
+
+    /// Checks inserting, replacing and ejecting a disk (REQ-DISK-002).
+    #[test]
+    fn drive_gives_back_its_disk() {
+        let first = DiskImage::new(DiskFormat::DosOrder, vec![1; 143_360]).unwrap();
+        let second = DiskImage::new(DiskFormat::DosOrder, vec![2; 143_360]).unwrap();
+        let mut drive = DiskDrive::default();
+
+        assert_eq!(drive.insert(first.clone()), None);
+        assert_eq!(drive.insert(second.clone()), Some(first));
+        assert_eq!(drive.disk(), Some(&second));
+        assert_eq!(drive.eject(), Some(second));
+        assert_eq!(drive.disk(), None);
     }
 }
