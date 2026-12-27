@@ -15,6 +15,7 @@ export component MainWindow inherits Window {
 
     callback toggle-pause();
     callback reset();
+    callback restart();
     callback load-disk();
     // Called with the text of the key and the state of its modifiers. Returns
     // whether the machine took the key (REQ-UI-006).
@@ -48,6 +49,10 @@ export component MainWindow inherits Window {
             }
             reset => {
                 root.reset();
+                keys.focus();
+            }
+            restart => {
+                root.restart();
                 keys.focus();
             }
             load-disk => {

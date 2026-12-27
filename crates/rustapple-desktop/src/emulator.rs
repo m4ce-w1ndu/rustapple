@@ -23,6 +23,8 @@ pub enum RunState {
 #[derive(Debug)]
 pub struct Emulator {
     machine: Machine,
+    /// The system ROM, kept for when the machine is switched on again.
+    rom: Vec<u8>,
     state: RunState,
 }
 
@@ -36,6 +38,7 @@ impl Emulator {
     pub fn new(rom: &[u8]) -> Result<Self, RomSizeError> {
         Ok(Self {
             machine: Machine::new(MachineConfig::default(), rom)?,
+            rom: rom.to_vec(),
             state: RunState::Running,
         })
     }
@@ -96,6 +99,20 @@ impl Emulator {
             self.state = RunState::Running;
         }
     }
+
+    /// Switches the machine off and on again (REQ-UI-009).
+    ///
+    /// Memory is cleared. The disks and the disk controller's ROM stay in
+    /// place, so the machine starts from drive 1 if there is a disk in it.
+    pub fn restart(&mut self) {
+        let mut machine = Machine::new(MachineConfig::default(), &self.rom)
+            .expect("the ROM was accepted when it was loaded");
+        machine.bus.disk = std::mem::take(&mut self.machine.bus.disk);
+        // The new machine has reset an empty card, so reset the real one too.
+        machine.bus.disk.reset();
+        self.machine = machine;
+        self.state = RunState::Running;
+    }
 }
 
 impl fmt::Display for RunState {
@@ -112,6 +129,7 @@ impl fmt::Display for RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustapple_core::disk::{DiskFormat, DiskImage};
     use rustapple_core::host::InputState;
     use rustapple_core::memory::ROM_SIZE;
     use rustapple_core::video::FrameBuffer;
@@ -202,5 +220,22 @@ mod tests {
             emulator.state().to_string(),
             "Stopped: unsupported opcode $D2 at $D2D2. Press Reset to start again."
         );
+    }
+
+    /// Checks that a restart clears memory, keeps the disk and starts running
+    /// (REQ-UI-009).
+    #[test]
+    fn restart_keeps_disks() {
+        let mut emulator = Emulator::with_diagnostic_rom();
+        emulator.machine.bus.memory.write(0x0300, 1);
+        let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
+        emulator.machine.bus.disk.drive_mut(0).insert(disk);
+        emulator.toggle_pause();
+
+        emulator.restart();
+
+        assert_eq!(emulator.state(), RunState::Running);
+        assert_eq!(emulator.machine.bus.memory.read(0x0300), 0);
+        assert!(emulator.machine.bus.disk.drive_mut(0).disk().is_some());
     }
 }

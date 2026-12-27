@@ -81,6 +81,13 @@ impl Session {
         self.show_state(window);
     }
 
+    /// Handles the Restart button (REQ-UI-009).
+    fn restart(&mut self, window: &MainWindow) {
+        self.emulator.restart();
+        self.pacer.restart();
+        self.show_state(window);
+    }
+
     /// Handles the Load Disk button (REQ-UI-004).
     ///
     /// This is a placeholder. It says so in the status line, so that the
@@ -159,6 +166,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     session.borrow().show_state(&window);
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
+    window.on_restart(with_session(&window, &session, Session::restart));
     window.on_load_disk(with_session(&window, &session, Session::load_disk));
     window.on_key_pressed({
         let session = Rc::clone(&session);

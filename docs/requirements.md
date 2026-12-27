@@ -176,6 +176,18 @@ The frontend shall play the speaker samples on the host's default audio device.
 
 Status: planned. The samples reach the frontend, which discards them.
 
+### REQ-UI-009: Restart
+
+The user shall be able to switch the machine off and on again from the main window. This clears its memory and keeps the disks in the drives.
+
+Status: implemented.
+
+### REQ-UI-010: Loading a ROM
+
+The user shall be able to load a system ROM and a Disk II ROM from files. The program shall also accept ROM and disk image files as command line arguments, so that a file can be opened with it directly.
+
+Status: planned.
+
 ## Platforms
 
 ### REQ-PLAT-001: Independent core
