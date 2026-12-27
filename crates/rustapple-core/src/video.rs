@@ -119,6 +119,12 @@ const BLACK: usize = 0;
 /// Position of white in the colour table.
 const WHITE: usize = 15;
 
+/// Positions in the colour table of the four hi-res colours.
+const PURPLE: usize = 3;
+const BLUE: usize = 6;
+const ORANGE: usize = 9;
+const GREEN: usize = 12;
+
 /// Frames between changes of flashing text, about a quarter of a second.
 const FLASH_FRAMES: u64 = 16;
 
@@ -135,6 +141,10 @@ pub fn draw_screen(
     for row in 0..TEXT_ROWS {
         if switches.text || (switches.mixed && row >= MIXED_TEXT_START) {
             draw_text_row(frame, memory, switches.page2, row, flash);
+        } else if switches.hires {
+            for y in row * CELL_HEIGHT..(row + 1) * CELL_HEIGHT {
+                draw_hires_line(frame, memory, switches.page2, y);
+            }
         } else {
             draw_lores_row(frame, memory, switches.page2, row);
         }
@@ -199,6 +209,54 @@ fn draw_lores_row(frame: &mut FrameBuffer, memory: &Memory, page2: bool, row: us
                 draw_wide_pixel(frame, x, row * CELL_HEIGHT + line, usize::from(colour));
             }
         }
+    }
+}
+
+/// Pixels on a hi-res line.
+const HIRES_WIDTH: usize = COLUMNS * CELL_WIDTH;
+
+/// Returns the address of a hi-res line (REQ-VIDEO-003).
+///
+/// The lines of each group of eight are 1K apart, and the groups are arranged
+/// like rows of text.
+fn hires_line_address(page2: bool, y: usize) -> u16 {
+    let base = if page2 { 0x4000 } else { 0x2000 };
+    let row = y / 8;
+    base + (y % 8 * 0x400 + row % 8 * 0x80 + row / 8 * COLUMNS) as u16
+}
+
+/// Draws one hi-res line (REQ-VIDEO-003).
+///
+/// Hi-res memory has no colours in it. They come from the way a television
+/// reads the signal: a single lit pixel looks coloured, and its colour depends
+/// on whether its column is even or odd. Bit 7 of a byte delays its pixels a
+/// little, which gives a second pair of colours. Two lit neighbours look white,
+/// and a dark pixel between two lit ones takes on their colour.
+fn draw_hires_line(frame: &mut FrameBuffer, memory: &Memory, page2: bool, y: usize) {
+    let address = hires_line_address(page2, y);
+    let mut bytes = [0; COLUMNS];
+    for (byte, address) in bytes.iter_mut().zip(address..) {
+        *byte = memory.read(address);
+    }
+    // Pixels go from the low bit up, the opposite of text. Positions outside
+    // the line count as dark, and -1 wraps to a value that is also outside.
+    let lit = |x: usize| x < HIRES_WIDTH && bytes[x / CELL_WIDTH] >> (x % CELL_WIDTH) & 1 != 0;
+    let hue = |x: usize| match (bytes[x / CELL_WIDTH] & 0x80 != 0, x.is_multiple_of(2)) {
+        (false, true) => PURPLE,
+        (false, false) => GREEN,
+        (true, true) => BLUE,
+        (true, false) => ORANGE,
+    };
+
+    for x in 0..HIRES_WIDTH {
+        let (left, right) = (lit(x.wrapping_sub(1)), lit(x + 1));
+        let colour = match (left, lit(x), right) {
+            (false, true, false) => hue(x),
+            (_, true, _) => WHITE,
+            (true, false, true) => hue(x - 1),
+            (_, false, _) => BLACK,
+        };
+        draw_wide_pixel(frame, x, y, colour);
     }
 }
 
@@ -286,5 +344,54 @@ mod tests {
         assert_eq!(colour_at(&frame, 0, 3), 0x0D);
         assert_eq!(colour_at(&frame, 0, 4), 0x09);
         assert_eq!(colour_at(&frame, 0, 160), WHITE);
+    }
+
+    /// Draws a hi-res screen whose first two bytes are given (REQ-MAINT-002).
+    fn hires_frame(first: u8, second: u8) -> FrameBuffer {
+        let mut memory = Memory::new();
+        memory.write(0x2000, first);
+        memory.write(0x2001, second);
+        let switches = DisplaySwitches {
+            text: false,
+            hires: true,
+            ..DisplaySwitches::default()
+        };
+        let mut frame = FrameBuffer::new();
+        draw_screen(&mut frame, &memory, switches, 0);
+        frame
+    }
+
+    /// Checks the interleaved line addresses (REQ-VIDEO-003).
+    #[test]
+    fn hires_lines_are_interleaved() {
+        for (y, address) in [(0, 0x2000), (1, 0x2400), (8, 0x2080), (191, 0x3FD0)] {
+            assert_eq!(hires_line_address(false, y), address);
+        }
+    }
+
+    /// Checks the four colours, including across a byte boundary
+    /// (REQ-VIDEO-003).
+    #[test]
+    fn hires_colours_depend_on_column_and_bit_seven() {
+        // Every other pixel is lit. Seven pixels to a byte means that the
+        // pattern has to change between bytes to stay in even columns.
+        for (first, second, colour) in [
+            (0x55, 0x2A, PURPLE),
+            (0x2A, 0x55, GREEN),
+            (0xD5, 0xAA, BLUE),
+            (0xAA, 0xD5, ORANGE),
+        ] {
+            let frame = hires_frame(first, second);
+            assert!((1..13).all(|x| colour_at(&frame, x, 0) == colour));
+        }
+    }
+
+    /// Checks that adjacent pixels are white and gaps are black
+    /// (REQ-VIDEO-003).
+    #[test]
+    fn hires_white_and_black() {
+        let frame = hires_frame(0x03, 0x00);
+        let colours: Vec<_> = (0..4).map(|x| colour_at(&frame, x, 0)).collect();
+        assert_eq!(colours, [WHITE, WHITE, BLACK, BLACK]);
     }
 }
