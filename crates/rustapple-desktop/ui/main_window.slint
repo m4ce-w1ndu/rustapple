@@ -21,10 +21,12 @@ export component MainWindow inherits Window {
     callback key-pressed(text: string, control: bool, meta: bool) -> bool;
 
     title: "RustApple II";
+    // Large enough for the display at scale 2, and never too small for scale 1
+    // (REQ-UI-002). The controls and status line need the extra height.
     preferred-width: 1160px;
-    preferred-height: 860px;
+    preferred-height: 900px;
     min-width: 580px;
-    min-height: 460px;
+    min-height: 510px;
 
     // Typing goes to the machine unless a control has the focus. Clicking a
     // control moves the focus there, so each handler gives it back.
