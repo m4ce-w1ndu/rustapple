@@ -43,7 +43,14 @@ impl CodeView {
             }
         }
         let peek = |address| machine.bus.peek(address);
-        let top = go_back(machine.cpu.variant(), pc, 3, peek);
+        // Bytes in front of the program can look like an instruction that
+        // reaches into it. The listing then starts closer, at the latest with
+        // the current instruction itself.
+        let top = (1..=3)
+            .rev()
+            .map(|back| go_back(machine.cpu.variant(), pc, back, peek))
+            .find(|top| listing(machine, *top, 4).iter().any(|row| row.is_current))
+            .unwrap_or(pc);
         self.top = Some(top);
         listing(machine, top, count)
     }
@@ -241,6 +248,23 @@ mod tests {
         assert!(
             rows.iter()
                 .any(|row| row.is_current && row.text.starts_with("JMP"))
+        );
+    }
+
+    /// Checks that the current instruction is listed even if the byte in front
+    /// of it looks like the start of a longer one (REQ-UI-016).
+    #[test]
+    fn current_instruction_is_always_listed() {
+        let mut machine = machine();
+        // A boot block starts with a count, here followed by JMP $0801.
+        for (address, byte) in (0x0800..).zip([0x01, 0x4C, 0x01, 0x08]) {
+            machine.bus.poke(address, byte);
+        }
+        machine.cpu.pc = 0x0801;
+        let rows = CodeView::default().rows(&machine, 10);
+        assert!(
+            rows.iter()
+                .any(|row| row.is_current && row.text == "JMP $0801")
         );
     }
 
