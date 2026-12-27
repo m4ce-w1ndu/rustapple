@@ -6,6 +6,8 @@ use rustapple_core::assembler::Program;
 use rustapple_core::builtin::builtin_rom;
 use rustapple_core::cpu::CpuError;
 use rustapple_core::debugger::StopReason;
+use rustapple_core::disk::DiskImage;
+use rustapple_core::disk::hard_disk::Volume;
 use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
 use rustapple_core::machine::{Machine, MachineConfig};
 use rustapple_core::rom::{Model, SystemRom};
@@ -193,6 +195,17 @@ impl Emulator {
         }
     }
 
+    /// Returns the disk in a floppy drive for saving or protecting it
+    /// (REQ-DISK-004).
+    pub fn disk_mut(&mut self, drive: usize) -> Option<&mut DiskImage> {
+        self.machine.bus.disk.drive_mut(drive).disk_mut()
+    }
+
+    /// Returns a hard disk for saving or protecting it (REQ-DISK-004).
+    pub fn volume_mut(&mut self, unit: usize) -> Option<&mut Volume> {
+        self.machine.bus.hard_disk.volume_mut(unit)
+    }
+
     /// Takes the disk out of a drive (REQ-DISK-002, REQ-UI-004).
     pub fn eject(&mut self, drive: usize) {
         self.machine.bus.disk.drive_mut(drive).eject();
@@ -339,12 +352,27 @@ impl Emulator {
 
     /// Goes back to the state before the first experiment and says whether
     /// there was one (REQ-UI-018).
+    ///
+    /// The disks keep what was written to them (REQ-DISK-004).
     pub fn undo_experiment(&mut self, video: &mut impl VideoOutput) -> bool {
         let Some(before) = self.before_experiment.take() else {
             return false;
         };
+        // A disk is not part of the machine. What the program wrote may already
+        // be in a file, and going back would make the two disagree.
         let monitor = self.machine.monitor;
-        self.machine = *before;
+        let mut after = std::mem::replace(&mut self.machine, *before);
+        for unit in 0..2 {
+            let drive = self.machine.bus.disk.drive_mut(unit);
+            drive.eject();
+            if let Some(disk) = after.bus.disk.drive_mut(unit).eject() {
+                drive.insert(disk);
+            }
+            self.machine.bus.hard_disk.eject(unit);
+            if let Some(volume) = after.bus.hard_disk.eject(unit) {
+                self.machine.bus.hard_disk.insert(unit, volume);
+            }
+        }
         self.machine.monitor = monitor;
         self.stop_reason = None;
         if matches!(self.state, RunState::Faulted(_)) {
@@ -377,7 +405,7 @@ mod tests {
     use rustapple_core::assembler::assemble;
     use rustapple_core::banking::Bank;
     use rustapple_core::cpu::CpuVariant;
-    use rustapple_core::disk::{DiskFormat, DiskImage};
+    use rustapple_core::disk::DiskFormat;
     use rustapple_core::host::InputState;
     use rustapple_core::rom::MAIN_ROM_SIZE;
     use rustapple_core::video::FrameBuffer;
