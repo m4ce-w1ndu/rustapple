@@ -117,6 +117,32 @@ The image is checked completely before the drive is touched, so a bad file never
 
 Sector images hold only the data, while the controller expects what the drive head would read. `DiskImage::track` therefore encodes a track with its gaps, headers and checksums when the head arrives there. Nibble images already contain that form. The hard disk controller works in blocks of 512 bytes and needs no encoding.
 
+## Saving a disk
+
+A program writes to a floppy disk byte by byte. `DiskDrive` keeps the track under the head in the form the program sees, and `DiskImage` takes it back when the head leaves, when the disk is ejected, or when the host asks for the image (REQ-DISK-004). For a sector image this means decoding the track. A sector counts only if its header and its checksum are right, so a program that is interrupted leaves the old contents in place. A track without the usual sectors cannot be stored in a sector image, and the image remembers that for a warning. A hard disk takes over each block once all 512 bytes have arrived.
+
+The core never touches a file. It only marks an image as changed, and the frontend's `Disks` decides what happens next.
+
+```mermaid
+flowchart TD
+    write[The program writes to a disk] --> mark[The image is marked as changed]
+    mark --> policy{What did the user choose?}
+    policy -- Save --> idle[Wait until the disk is idle]
+    idle --> file[Replace the file]
+    policy -- Ask --> leave{Is the disk about to go away?}
+    leave -- No --> button[Show the save button]
+    leave -- Yes --> question[Ask the user]
+    question -- Save --> file
+    question -- Do not save --> discard[Forget the changes]
+    question -- Cancel --> stay[The disk stays in the drive]
+```
+
+A disk goes away when it is ejected or replaced, when another machine starts, and when the window is closed. Protected disks do not appear in the diagram, because the program cannot write to them in the first place. This includes files that the system marks as read-only.
+
+The new contents are written to a second file, which then takes the place of the first. A crash or a full disk can therefore not leave half an image behind.
+
+Undoing an experiment restores the machine but not its disks. What was written may already be in a file, and the two would no longer agree.
+
 ## From the launcher to the emulator
 
 The program opens with the launcher, which edits a `Profile`. A profile is plain data and can be saved. `Launch` joins it with the ROM folder and answers two questions: what is still missing, and what the finished machine is. The first is asked after every change, so the Start button is available exactly when starting makes sense. Files are read only when the machine is built, and a file that turns out to be unusable leaves the user in the launcher with an explanation.
