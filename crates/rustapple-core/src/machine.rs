@@ -82,6 +82,7 @@ impl Machine {
         // Start a new frame here, so that a frame cut short by a fault is not
         // made up for later.
         self.frame_end = self.cycles;
+        self.bus.start_frame();
     }
 
     /// Returns the model that is being emulated (REQ-CORE-005).

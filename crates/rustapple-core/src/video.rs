@@ -1,5 +1,9 @@
 //! The framebuffer and the code that draws into it.
 
+mod scanner;
+
+pub(crate) use scanner::fetch_address;
+
 use crate::banking::Bank;
 use crate::display::DisplaySwitches;
 use crate::font::{CELL_HEIGHT, CELL_WIDTH, Character};

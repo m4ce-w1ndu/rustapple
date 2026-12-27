@@ -1,6 +1,6 @@
 //! The system bus, which connects the processor to memory and devices.
 
-use crate::banking::BankSwitches;
+use crate::banking::{Bank, BankSwitches};
 use crate::cpu::Bus;
 use crate::disk::controller::DiskController;
 use crate::display::DisplaySwitches;
@@ -8,12 +8,16 @@ use crate::input::KeyboardLatch;
 use crate::memory::Memory;
 use crate::rom::SystemRom;
 use crate::speaker::Speaker;
+use crate::timing::CYCLES_PER_FRAME;
+use crate::video::fetch_address;
 
 /// Memory and every device the processor reaches by address
 /// (REQ-CORE-004, REQ-CORE-007).
 #[derive(Debug, Clone)]
 pub struct SystemBus {
     is_iie: bool,
+    /// Cycles since the video circuit started the current frame.
+    frame_cycle: u32,
     /// RAM and ROM.
     pub memory: Memory,
     /// The built-in 80 column firmware has claimed `$C800` to `$CFFF`.
@@ -38,6 +42,7 @@ impl SystemBus {
     pub fn new(rom: SystemRom, sample_rate: u32) -> Self {
         Self {
             is_iie: rom.model().is_iie(),
+            frame_cycle: 0,
             memory: Memory::new(rom),
             firmware_expansion: false,
             banks: BankSwitches::default(),
@@ -64,10 +69,28 @@ impl SystemBus {
     }
 
     /// Moves time forward for the devices that depend on it (REQ-CORE-002,
-    /// REQ-CORE-011, REQ-DISK-003).
+    /// REQ-CORE-011, REQ-CORE-014, REQ-DISK-003).
     pub fn advance(&mut self, cycles: u32) {
+        self.frame_cycle = (self.frame_cycle + cycles) % CYCLES_PER_FRAME;
         self.speaker.advance(cycles);
         self.disk.advance(cycles);
+    }
+
+    /// Starts a new video frame (REQ-CORE-008, REQ-CORE-014).
+    ///
+    /// The machine calls this after a reset, so that both agree on when a frame
+    /// begins.
+    pub fn start_frame(&mut self) {
+        self.frame_cycle = 0;
+    }
+
+    /// Returns the byte that the video circuit is fetching (REQ-CORE-014).
+    ///
+    /// The processor sees it when nothing else drives the bus, because the two
+    /// take turns using memory and the last value lingers.
+    fn floating_bus(&self) -> u8 {
+        let address = fetch_address(self.frame_cycle, self.visible_display(), self.is_iie);
+        self.memory.read(Bank::Main, address)
     }
 
     /// Returns the display switches as the video circuit sees them
@@ -148,8 +171,8 @@ impl SystemBus {
             }
         }
         match address {
-            0xC600..=0xC6FF => self.disk.read_boot_rom(address as u8),
-            _ => 0,
+            0xC600..=0xC6FF if self.disk.has_boot_rom() => self.disk.read_boot_rom(address as u8),
+            _ => self.floating_bus(),
         }
     }
 }
@@ -157,8 +180,8 @@ impl SystemBus {
 impl Bus for SystemBus {
     /// Reads memory or a device register (REQ-CORE-004, REQ-CORE-007).
     ///
-    /// Switches that return no data read as zero for now. On the hardware they
-    /// return the byte the video circuit is fetching.
+    /// Addresses that no device answers return the floating bus
+    /// (REQ-CORE-014).
     fn read(&mut self, address: u16) -> u8 {
         self.touch(address, false);
         match address {
@@ -168,10 +191,19 @@ impl Bus for SystemBus {
             // the buttons appear a second time at $C069 to $C06B.
             0xC061..=0xC063 | 0xC069..=0xC06B => {
                 let button = usize::from(address & 0x07) - 1;
-                if self.buttons[button] { 0x80 } else { 0x00 }
+                u8::from(self.buttons[button]) << 7 | self.floating_bus() & 0x7F
             }
-            0xC0E0..=0xC0EF => self.disk.access(address),
+            // Only the even addresses of the disk controller return data.
+            0xC0E0..=0xC0EF => {
+                let value = self.disk.access(address);
+                if address & 1 == 0 {
+                    value
+                } else {
+                    self.floating_bus()
+                }
+            }
             0xC100..=0xCFFF => self.read_card_rom(address),
+            _ if address & 0xFF00 == 0xC000 => self.floating_bus(),
             _ => {
                 let bank = self.banks.read_bank(address, self.display);
                 self.memory.read(bank, address)
@@ -313,5 +345,18 @@ mod tests {
         bus.reset();
         assert_eq!(bus.banks, BankSwitches::default());
         assert_eq!(bus.read(0xC01F) & 0x80, 0);
+    }
+
+    /// Checks that an empty address returns the byte being shown
+    /// (REQ-CORE-014).
+    #[test]
+    fn empty_addresses_return_the_picture() {
+        let mut bus = bus();
+        bus.write(0x0400, 0xAB);
+        // The first visible byte comes after 25 cycles.
+        bus.advance(25);
+        assert_eq!(bus.read(0xC020), 0xAB);
+        bus.advance(1);
+        assert_eq!(bus.read(0xC020), 0x00);
     }
 }

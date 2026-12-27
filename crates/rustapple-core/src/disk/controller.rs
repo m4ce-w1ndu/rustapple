@@ -111,6 +111,11 @@ impl DiskController {
         Ok(())
     }
 
+    /// Says whether a boot ROM is installed (REQ-DISK-003).
+    pub fn has_boot_rom(&self) -> bool {
+        self.boot_rom.is_some()
+    }
+
     /// Reads the boot ROM, which the processor sees at `$C600`
     /// (REQ-DISK-003).
     pub fn read_boot_rom(&self, offset: u8) -> u8 {
