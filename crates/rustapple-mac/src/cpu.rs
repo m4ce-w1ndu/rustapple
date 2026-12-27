@@ -12,9 +12,11 @@ mod float;
 mod frame;
 mod memory;
 mod operand;
+mod paging;
 
 use alu::Size;
 use coprocessor::Coprocessor;
+use paging::Paging;
 
 /// Memory and devices as the processor sees them (REQ-MAC-001).
 ///
@@ -108,6 +110,7 @@ mod vector {
     pub const LINE_F: u32 = 11;
     pub const FORMAT: u32 = 14;
     pub const AUTOVECTOR: u32 = 24;
+    pub const CONFIGURATION: u32 = 56;
     pub const TRAP: u32 = 32;
 }
 
@@ -187,6 +190,8 @@ pub struct Cpu {
     cacr: u32,
     /// The coprocessor for real numbers.
     float: Coprocessor,
+    /// The memory management.
+    paging: Paging,
     caar: u32,
     /// The address of the next instruction.
     pub pc: u32,
@@ -255,6 +260,7 @@ impl Cpu {
         self.set_sr(flag::S | flag::INTERRUPT_MASK);
         (self.vbr, self.cacr) = (0, 0);
         self.float = Coprocessor::default();
+        self.paging = Paging::default();
         self.a[7] = self.load_vector(bus, 0);
         self.pc = self.load_vector(bus, 1);
     }

@@ -300,6 +300,12 @@ The processor of the later computers shall be emulated with its additional instr
 
 Status: implemented. Random instructions give the same results as in another implementation. Times are approximate, and the caches have no effect.
 
+### REQ-MAC-016: Memory management
+
+The 68030 shall translate addresses with the tables that the program sets up, protect pages, mark those that were used or changed, and report missing ones, so that systems with virtual memory work.
+
+Status: implemented.
+
 ### REQ-MAC-017: Real numbers
 
 The coprocessor 68882 shall be emulated with its registers, its number formats and its rounding.

@@ -471,12 +471,12 @@ impl Cpu {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{Bus, Cpu, Model, flag};
 
     /// Memory of 4 KB that repeats, except that nothing answers from `$8000` on
     /// (REQ-MAINT-002).
-    struct Memory(Vec<u8>, bool);
+    pub struct Memory(Vec<u8>, bool);
 
     impl Bus for Memory {
         /// Reads a byte (REQ-MAINT-002).
@@ -511,7 +511,7 @@ mod tests {
 
     /// Returns a processor in the supervisor state in front of a program. Vector
     /// number N leads to `$C00` plus N times 2 (REQ-MAINT-002).
-    fn prepare(program: &[u16]) -> (Cpu, Memory) {
+    pub fn prepare(program: &[u16]) -> (Cpu, Memory) {
         let mut memory = Memory(vec![0; 4096], false);
         for vector in 0..64 {
             memory.write_long(vector * 4, 0xC00 + vector * 2);

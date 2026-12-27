@@ -119,16 +119,4 @@ impl Cpu {
         }
         Ok(())
     }
-
-    /// Returns where an address is in physical memory (REQ-MAC-015).
-    fn translate(
-        &mut self,
-        _bus: &mut impl Bus,
-        address: u32,
-        _size: Size,
-        _space: u32,
-        _is_read: bool,
-    ) -> Result<u32, Exception> {
-        Ok(address)
-    }
 }

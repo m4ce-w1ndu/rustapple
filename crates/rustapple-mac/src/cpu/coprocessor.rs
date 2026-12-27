@@ -317,8 +317,11 @@ fn from_decimal(words: [u32; 3]) -> Float {
 impl Cpu {
     /// Group F: the coprocessors (REQ-MAC-016, REQ-MAC-017).
     pub(super) fn group_coprocessor(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
-        if !self.is_extended() || self.opcode >> 9 & 7 != 1 {
-            return Err(UNKNOWN);
+        match self.opcode >> 9 & 7 {
+            _ if !self.is_extended() => return Err(UNKNOWN),
+            0 => return self.group_paging(bus),
+            1 => {}
+            _ => return Err(UNKNOWN),
         }
         let start = self.pc.wrapping_sub(2);
         match self.opcode >> 6 & 7 {
