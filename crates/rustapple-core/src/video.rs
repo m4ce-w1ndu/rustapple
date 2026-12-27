@@ -180,7 +180,11 @@ impl Screen<'_> {
     pub fn draw_line(&self, frame: &mut FrameBuffer, y: usize) {
         let in_mixed_text = self.switches.mixed && y / CELL_HEIGHT >= MIXED_TEXT_START;
         let line = if self.switches.text || in_mixed_text {
-            self.text_line(y)
+            if self.switches.columns_80 {
+                self.text_80_line(y)
+            } else {
+                self.text_line(y)
+            }
         } else if self.switches.hires {
             self.hires_line(y)
         } else {
@@ -191,23 +195,56 @@ impl Screen<'_> {
         }
     }
 
-    /// Reads the 40 bytes that a line shows (REQ-VIDEO-003).
-    fn fetch(&self, address: u16) -> [u8; COLUMNS] {
+    /// Reads the 40 bytes that one bank holds for a line (REQ-VIDEO-003).
+    fn fetch(&self, bank: Bank, address: u16) -> [u8; COLUMNS] {
         let mut bytes = [0; COLUMNS];
         for (byte, address) in bytes.iter_mut().zip(address..) {
-            *byte = self.memory.read(Bank::Main, address);
+            *byte = self.memory.read(bank, address);
         }
         bytes
     }
 
     /// Draws a line of 40 column text (REQ-VIDEO-003).
     fn text_line(&self, y: usize) -> Line {
-        let codes = self.fetch(text_row_address(self.switches.page2, y / CELL_HEIGHT));
+        let codes = self.fetch(
+            Bank::Main,
+            text_row_address(self.switches.page2, y / CELL_HEIGHT),
+        );
         let mut dots = [false; FRAME_WIDTH];
         for (code, cell) in codes.into_iter().zip(dots.chunks_mut(CELL_WIDTH * 2)) {
             let bits = self.character(code).row(y % CELL_HEIGHT);
             for (pixel, pair) in cell.chunks_mut(2).enumerate() {
                 pair.fill(bits & (0x40 >> pixel) != 0);
+            }
+        }
+        Line::from_dots(dots)
+    }
+
+    /// Reads the 80 bytes of a line that uses both banks (REQ-CORE-006,
+    /// REQ-VIDEO-003).
+    ///
+    /// The banks share the same addresses, and take turns on the screen with
+    /// the auxiliary bank first.
+    fn fetch_both(&self, address: u16) -> [u8; COLUMNS * 2] {
+        let aux = self.fetch(Bank::Aux, address);
+        let main = self.fetch(Bank::Main, address);
+        std::array::from_fn(|column| {
+            if column % 2 == 0 {
+                aux[column / 2]
+            } else {
+                main[column / 2]
+            }
+        })
+    }
+
+    /// Draws a line of 80 column text (REQ-VIDEO-003).
+    fn text_80_line(&self, y: usize) -> Line {
+        let codes = self.fetch_both(text_row_address(self.switches.page2, y / CELL_HEIGHT));
+        let mut dots = [false; FRAME_WIDTH];
+        for (code, cell) in codes.into_iter().zip(dots.chunks_mut(CELL_WIDTH)) {
+            let bits = self.character(code).row(y % CELL_HEIGHT);
+            for (pixel, dot) in cell.iter_mut().enumerate() {
+                *dot = bits & (0x40 >> pixel) != 0;
             }
         }
         Line::from_dots(dots)
@@ -224,7 +261,10 @@ impl Screen<'_> {
     /// Lo-res uses the memory of the text screen. Each byte is two blocks, with
     /// the upper block in the low half of the byte.
     fn lores_line(&self, y: usize) -> Line {
-        let bytes = self.fetch(text_row_address(self.switches.page2, y / CELL_HEIGHT));
+        let bytes = self.fetch(
+            Bank::Main,
+            text_row_address(self.switches.page2, y / CELL_HEIGHT),
+        );
         let mut colours = [BLACK; FRAME_WIDTH];
         for (byte, cell) in bytes.into_iter().zip(colours.chunks_mut(CELL_WIDTH * 2)) {
             cell.fill(block_colour(byte, y));
@@ -240,7 +280,7 @@ impl Screen<'_> {
     /// pixels a little, which gives a second pair of colours. Two lit neighbours
     /// look white, and a dark pixel between two lit ones takes on their colour.
     fn hires_line(&self, y: usize) -> Line {
-        let bytes = self.fetch(hires_line_address(self.switches.page2, y));
+        let bytes = self.fetch(Bank::Main, hires_line_address(self.switches.page2, y));
         // Pixels go from the low bit up, the opposite of text. Positions
         // outside the line count as dark, and -1 wraps to a value that is also
         // outside.
@@ -468,5 +508,24 @@ mod tests {
             .filter(|x| frame.as_bytes()[x * BYTES_PER_PIXEL] != 0)
             .collect();
         assert_eq!(lit, [1, 2]);
+    }
+
+    /// Checks that 80 column text takes turns between the banks, starting with
+    /// the auxiliary one (REQ-VIDEO-003).
+    #[test]
+    fn eighty_columns_interleave_the_banks() {
+        let mut memory = empty_memory();
+        // An inverse space beside a normal one.
+        memory.write(Bank::Aux, 0x0400, 0x20);
+        memory.write(Bank::Main, 0x0400, 0xA0);
+        let switches = DisplaySwitches {
+            columns_80: true,
+            ..DisplaySwitches::default()
+        };
+        let mut frame = FrameBuffer::new();
+        draw_all(&mut frame, &memory, switches, false);
+        let lit = |x: usize| frame.as_bytes()[x * BYTES_PER_PIXEL] != 0;
+        assert!((0..7).all(lit));
+        assert!(!(7..14).any(lit));
     }
 }
