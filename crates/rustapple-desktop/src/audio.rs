@@ -84,6 +84,7 @@ pub struct Sound {
     sample_rate: u32,
     /// The open connection to the device. Sound stops when it is dropped.
     stream: Option<Stream>,
+    muted: bool,
 }
 
 impl Sound {
@@ -117,6 +118,7 @@ impl Sound {
             queue,
             sample_rate,
             stream: Some(stream),
+            muted: false,
         })
     }
 
@@ -129,6 +131,7 @@ impl Sound {
             queue: Arc::new(Mutex::new(SampleQueue::new(Self::DEFAULT_RATE))),
             sample_rate: Self::DEFAULT_RATE,
             stream: None,
+            muted: false,
         }
     }
 
@@ -137,12 +140,19 @@ impl Sound {
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
+
+    /// Switches the sound on or off (REQ-UI-008).
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+    }
 }
 
 impl AudioOutput for Sound {
     /// Hands the samples to the device's thread (REQ-PLAT-004, REQ-UI-008).
+    ///
+    /// While muted they are dropped, and the queue runs out into silence.
     fn queue_samples(&mut self, samples: &[f32]) {
-        if self.stream.is_some() {
+        if self.stream.is_some() && !self.muted {
             // The queue stays usable even if the other thread has panicked.
             self.queue
                 .lock()
