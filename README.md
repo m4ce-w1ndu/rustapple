@@ -6,6 +6,10 @@ RustApple II is an Apple II emulator written in Rust, with a user interface made
 
 It emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with 48 KB to 1 MB of memory, floppy and hard disk controllers, colour graphics, 80 column text and sound. It comes with a BASIC of its own, so it works without any files. With Apple's ROMs it runs their BASIC, DOS 3.3 and ProDOS, and programs can write to disks. A debugger, a memory explorer and a workspace for learning 6502 assembly are built in. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
 
+## Installing
+
+Each release has a package for Linux and one for Windows, both for 64-bit Intel and AMD processors. Unpack it and start `rustapple-desktop`. The Linux package needs glibc 2.35 or later, which came with Ubuntu 22.04. On macOS you have to build the program yourself, and nobody has tried that yet.
+
 ## Building
 
 You need Rust 1.95 or later. On Linux, you also need the development files for ALSA, fontconfig and xkbcommon.
