@@ -88,9 +88,9 @@ The core shall produce frames of 560 by 192 pixels in RGBA order with 8 bits per
 
 Status: implemented.
 
-### REQ-VIDEO-002: Test pattern
+### REQ-VIDEO-002: Test picture
 
-The core shall be able to draw a test pattern that shows colour, sharpness and motion, so that a frontend can be checked without a ROM.
+The core shall be able to show a test picture with colour, sharp text and motion, so that a frontend can be checked without an Apple ROM. The diagnostic ROM provides it.
 
 Status: implemented.
 

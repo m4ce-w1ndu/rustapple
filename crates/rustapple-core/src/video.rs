@@ -73,45 +73,14 @@ const LORES_COLOURS: [[u8; 3]; 16] = [
     [0xFF, 0xFF, 0xFF], // White
 ];
 
-/// Draws the test pattern for the given frame number (REQ-VIDEO-002).
-///
-/// The upper part shows the sixteen lo-res colours. The lower part shows a
-/// checkerboard of 280-mode pixels, which turns uneven or blurred if a frontend
-/// scales badly. The white bar between them moves with the frame number, so a
-/// paused machine is easy to tell from a running one.
-pub fn draw_test_pattern(frame: &mut FrameBuffer, frame_number: u64) {
-    const BARS_END: usize = 128;
-    const MARKER_END: usize = 136;
-    const MARKER_WIDTH: usize = 28;
-
-    // The remainder is below 560, so it always fits.
-    let marker = (frame_number * 2 % FRAME_WIDTH as u64) as usize;
-    for y in 0..FRAME_HEIGHT {
-        for x in 0..FRAME_WIDTH {
-            let colour = if y < BARS_END {
-                LORES_COLOURS[x * LORES_COLOURS.len() / FRAME_WIDTH]
-            } else if y < MARKER_END {
-                // Measuring the distance with wrap-around lets the marker
-                // leave on the right and return on the left.
-                let distance = (x + FRAME_WIDTH - marker) % FRAME_WIDTH;
-                LORES_COLOURS[if distance < MARKER_WIDTH { 15 } else { 0 }]
-            } else {
-                // Two columns make one pixel of a 280 pixel mode.
-                LORES_COLOURS[if (x / 2 + y) % 2 == 0 { 15 } else { 0 }]
-            };
-            frame.set_pixel(x, y, colour);
-        }
-    }
-}
-
 /// Bytes of display memory shown on each line.
-const COLUMNS: usize = 40;
+pub(crate) const COLUMNS: usize = 40;
 
 /// Rows of text on the screen.
 const TEXT_ROWS: usize = 24;
 
 /// First of the four rows that show text in mixed mode.
-const MIXED_TEXT_START: usize = 20;
+pub(crate) const MIXED_TEXT_START: usize = 20;
 
 /// Position of black in the colour table.
 const BLACK: usize = 0;
@@ -156,7 +125,7 @@ pub fn draw_screen(
 /// The rows are not in order in memory. Each group of 128 bytes holds three
 /// rows that are eight apart on the screen, which made the video circuit
 /// simpler.
-fn text_row_address(page2: bool, row: usize) -> u16 {
+pub(crate) fn text_row_address(page2: bool, row: usize) -> u16 {
     let base = if page2 { 0x0800 } else { 0x0400 };
     base + (row % 8 * 0x80 + row / 8 * COLUMNS) as u16
 }
@@ -274,20 +243,6 @@ mod tests {
         frame.set_pixel(1, 1, [1, 2, 3]);
         let start = (560 + 1) * 4;
         assert_eq!(frame.as_bytes()[start..start + 4], [1, 2, 3, 0xFF]);
-    }
-
-    /// Checks that the pattern shows colour and changes between frames
-    /// (REQ-VIDEO-002).
-    #[test]
-    fn test_pattern_has_colour_and_motion() {
-        let mut first = FrameBuffer::new();
-        draw_test_pattern(&mut first, 0);
-        // The second of sixteen bars starts 35 pixels in and is magenta.
-        assert_eq!(first.as_bytes()[35 * 4..36 * 4], [0xE3, 0x1E, 0x60, 0xFF]);
-
-        let mut second = first.clone();
-        draw_test_pattern(&mut second, 1);
-        assert_ne!(first, second);
     }
 
     /// Returns the position in the colour table of a pixel of a 280 pixel mode

@@ -6,7 +6,7 @@ use crate::disk::DiskDrive;
 use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::memory::RomSizeError;
 use crate::timing::CYCLES_PER_FRAME;
-use crate::video::{FrameBuffer, draw_test_pattern};
+use crate::video::{FrameBuffer, draw_screen};
 
 /// Settings chosen when a machine is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,8 +114,9 @@ impl Machine {
     /// Runs one video frame and exchanges input, picture and sound with the
     /// host (REQ-CORE-008, REQ-PLAT-004).
     ///
-    /// The picture is the test pattern until the display modes are written
-    /// (REQ-VIDEO-002, REQ-VIDEO-003).
+    /// The picture shows display memory as it is at the end of the frame
+    /// (REQ-VIDEO-003). Changes made while the beam moves down the screen are
+    /// not reproduced yet.
     ///
     /// # Errors
     ///
@@ -135,7 +136,12 @@ impl Machine {
 
         self.run_frame_cycles()?;
 
-        draw_test_pattern(&mut self.frame, self.frame_number);
+        draw_screen(
+            &mut self.frame,
+            &self.bus.memory,
+            self.bus.display,
+            self.frame_number,
+        );
         self.frame_number += 1;
         video.present(&self.frame);
 
