@@ -22,6 +22,7 @@ pub mod rom;
 pub mod scsi;
 pub mod serial;
 pub mod sound;
+pub mod sound_chip;
 pub mod via;
 pub mod video;
 pub mod volume;
