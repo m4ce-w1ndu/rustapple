@@ -275,7 +275,8 @@ fn choose_file(
     slint::spawn_local(task).expect("the event loop should be running");
 }
 
-/// Opens the main window and returns when the user closes it (REQ-UI-001).
+/// Opens the main window and returns when the user closes it (REQ-UI-001,
+/// REQ-UI-012).
 ///
 /// Everything runs on the user interface thread, so the shared state needs a
 /// `RefCell` but no lock.
@@ -284,7 +285,11 @@ fn choose_file(
 ///
 /// Returns an error if the system cannot open a window.
 pub fn run() -> Result<(), slint::PlatformError> {
+    // Wayland finds the window's icon through this name, which has to match the
+    // installed desktop file.
+    slint::set_xdg_app_id("rustapple-ii")?;
     let window = MainWindow::new()?;
+    window.set_version(env!("CARGO_PKG_VERSION").into());
     let (audio, sound_error) = match Sound::open() {
         Ok(audio) => (audio, None),
         Err(error) => (Sound::silent(), Some(error)),

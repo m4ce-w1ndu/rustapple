@@ -1,0 +1,76 @@
+import { AboutSlint, Button } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// Information about the program, shown above everything else (REQ-UI-012).
+//
+// The AboutSlint widget is the attribution that Slint's license asks for.
+export component AboutPanel inherits Rectangle {
+    in property <string> version;
+    callback close();
+
+    background: #000000b0;
+
+    // A click beside the panel closes it, and none reaches the window below.
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    Rectangle {
+        width: 380px;
+        height: content.preferred-height;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+
+        TouchArea { }
+
+        content := VerticalLayout {
+            padding: 28px;
+            spacing: 12px;
+            alignment: start;
+
+            Image {
+                source: @image-url("../../../../assets/logo.svg");
+                height: 112px;
+                image-fit: contain;
+            }
+
+            Text {
+                text: "RustApple II";
+                color: Theme.text;
+                font-size: 22px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Version " + root.version;
+                color: Theme.text-muted;
+                font-size: Theme.text-size;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "An Apple II emulator written in Rust. Available under the MIT license or the Apache License 2.0.";
+                color: Theme.text;
+                font-size: Theme.text-size;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            AboutSlint {
+                height: 90px;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+
+                Button {
+                    text: "Close";
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}

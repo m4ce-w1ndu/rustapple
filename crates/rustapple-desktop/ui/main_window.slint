@@ -1,3 +1,4 @@
+import { AboutPanel } from "components/about_panel.slint";
 import { Display } from "components/display.slint";
 import { DriveSlot } from "components/drive_slot.slint";
 import { IconButton } from "components/icon_button.slint";
@@ -31,6 +32,9 @@ export component MainWindow inherits Window {
     in property <bool> sound-available: true;
     in property <string> monitor: "Colour";
 
+    // Shown in the information panel (REQ-UI-012).
+    in property <string> version;
+
     callback toggle-pause();
     callback reset();
     callback restart();
@@ -46,8 +50,10 @@ export component MainWindow inherits Window {
 
     // Whether the display uses whole-number scaling (REQ-UI-002).
     property <bool> integer-scaling;
+    property <bool> about-visible;
 
     title: "RustApple II";
+    icon: @image-url("../../../assets/logo.svg");
     background: Theme.window;
     // At this size the display is an exact multiple in height, with a small
     // margin around it.
@@ -60,12 +66,27 @@ export component MainWindow inherits Window {
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(event) => {
+            if (root.about-visible && event.text == Key.Escape) {
+                root.about-visible = false;
+                return accept;
+            }
             root.key-pressed(event.text, event.modifiers.control, event.modifiers.meta) ? accept : reject
         }
     }
 
     VerticalLayout {
         Toolbar {
+            Image {
+                source: @image-url("../../../assets/logo.svg");
+                width: 30px;
+                height: 30px;
+                y: (parent.height - self.height) / 2;
+                accessible-role: image;
+                accessible-label: "RustApple II";
+            }
+
+            ToolbarSeparator { }
+
             IconButton {
                 icon: root.running ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
                 text: root.running ? "Pause" : "Run";
@@ -132,6 +153,12 @@ export component MainWindow inherits Window {
                 min-width: 88px;
                 clicked => { root.integer-scaling = !root.integer-scaling; }
             }
+
+            IconButton {
+                icon: @image-url("icons/info.svg");
+                description: "About RustApple II";
+                clicked => { root.about-visible = true; }
+            }
         }
 
         Display {
@@ -148,5 +175,12 @@ export component MainWindow inherits Window {
             model: root.model;
             speed: root.speed;
         }
+    }
+
+    if root.about-visible: AboutPanel {
+        width: 100%;
+        height: 100%;
+        version: root.version;
+        close => { root.about-visible = false; }
     }
 }

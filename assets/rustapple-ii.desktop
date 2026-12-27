@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RustApple II
+Comment=Apple II emulator
+Exec=rustapple-desktop %F
+Icon=rustapple-ii
+Categories=Game;Emulator;
+Terminal=false
