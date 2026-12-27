@@ -22,6 +22,7 @@ pub mod input;
 pub mod instructions;
 pub mod machine;
 pub mod memory;
+pub mod regions;
 pub mod rom;
 pub mod slots;
 pub mod speaker;
