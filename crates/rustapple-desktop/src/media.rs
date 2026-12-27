@@ -1,0 +1,121 @@
+//! Reads disk images and ROMs from files and tells them apart.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use rustapple_core::disk::controller::BOOT_ROM_SIZE;
+use rustapple_core::disk::{DiskFormat, DiskImage, DiskSizeError};
+use rustapple_core::memory::ROM_SIZE;
+
+/// The largest file worth reading. Everything supported is much smaller.
+const MAX_FILE_SIZE: u64 = 1024 * 1024;
+
+/// The contents of a file the emulator can use (REQ-CORE-005, REQ-UI-004).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Media {
+    /// A disk for one of the drives.
+    Disk(DiskImage),
+    /// The system ROM of an Apple II or II Plus.
+    SystemRom(Vec<u8>),
+    /// The boot ROM of the Disk II controller.
+    DiskRom(Vec<u8>),
+}
+
+/// The reason a file could not be used (REQ-UI-005).
+#[derive(Debug)]
+pub enum MediaError {
+    /// The file could not be read.
+    Unreadable(io::Error),
+    /// The file has a disk image's name but the wrong size.
+    BadDisk(DiskSizeError),
+    /// The file is none of the supported kinds.
+    Unknown,
+}
+
+impl fmt::Display for MediaError {
+    /// Explains the problem for the status line (REQ-UI-005).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable(error) => write!(f, "it could not be read ({error})"),
+            Self::BadDisk(error) => write!(f, "{error}"),
+            Self::Unknown => write!(
+                f,
+                "it is not a disk image, a {ROM_SIZE} byte system ROM or a \
+                 {BOOT_ROM_SIZE} byte Disk II ROM"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for MediaError {}
+
+/// Reads a file and finds out what it is (REQ-CORE-005, REQ-DISK-001,
+/// REQ-UI-004).
+///
+/// Disk images are known by their extension. ROM files have no common one, but
+/// the two kinds differ in size.
+///
+/// # Errors
+///
+/// Returns [`MediaError`] if the file cannot be read or used.
+pub fn read_media(path: &Path) -> Result<Media, MediaError> {
+    let size = fs::metadata(path).map_err(MediaError::Unreadable)?.len();
+    if size > MAX_FILE_SIZE {
+        return Err(MediaError::Unknown);
+    }
+    let data = fs::read(path).map_err(MediaError::Unreadable)?;
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    if let Some(format) = extension.and_then(DiskFormat::from_extension) {
+        return DiskImage::new(format, data)
+            .map(Media::Disk)
+            .map_err(MediaError::BadDisk);
+    }
+    match data.len() {
+        ROM_SIZE => Ok(Media::SystemRom(data)),
+        BOOT_ROM_SIZE => Ok(Media::DiskRom(data)),
+        _ => Err(MediaError::Unknown),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes a file of zeros, reads it as media and deletes it again
+    /// (REQ-MAINT-002).
+    fn read_zeros(name: &str, size: usize) -> Result<Media, MediaError> {
+        let name = format!("rustapple-{}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        fs::write(&path, vec![0; size]).unwrap();
+        let media = read_media(&path);
+        fs::remove_file(&path).unwrap();
+        media
+    }
+
+    /// Checks that each kind of file is recognised (REQ-UI-004).
+    #[test]
+    fn files_are_recognised() {
+        assert!(matches!(read_zeros("a.DSK", 143_360), Ok(Media::Disk(_))));
+        assert!(matches!(
+            read_zeros("b.rom", 12_288),
+            Ok(Media::SystemRom(_))
+        ));
+        assert!(matches!(read_zeros("c.bin", 256), Ok(Media::DiskRom(_))));
+    }
+
+    /// Checks the three kinds of failure (REQ-UI-005).
+    #[test]
+    fn unusable_files_are_explained() {
+        assert!(matches!(
+            read_zeros("d.dsk", 100),
+            Err(MediaError::BadDisk(_))
+        ));
+        assert!(matches!(read_zeros("e.txt", 100), Err(MediaError::Unknown)));
+        assert!(matches!(
+            read_media(Path::new("/no/such/file")),
+            Err(MediaError::Unreadable(_))
+        ));
+    }
+}
