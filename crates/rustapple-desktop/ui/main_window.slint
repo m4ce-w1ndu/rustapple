@@ -1,12 +1,14 @@
 import { AboutPanel } from "fluent/about_panel.slint";
 import { CommandBar } from "fluent/command_bar.slint";
 import { Display } from "fluent/display.slint";
+import { Launcher } from "fluent/launcher.slint";
 import { StatusBar } from "fluent/status_bar.slint";
 import { Theme } from "fluent/theme.slint";
+import { LauncherState } from "state/launcher.slint";
 import { MachineState } from "state/machine.slint";
 
 // Rust talks to these, and never to the shell itself (REQ-UI-019).
-export { MachineState }
+export { LauncherState, MachineState }
 
 // The main window of the desktop frontend (REQ-UI-001).
 //
@@ -21,7 +23,7 @@ export component MainWindow inherits Window {
     // At this size the picture is exactly twice as high as its smallest form,
     // and whole-number scaling reaches the same factor.
     preferred-width: 1160px;
-    preferred-height: 864px;
+    preferred-height: 904px;
     min-width: 940px;
     min-height: 560px;
 
@@ -32,23 +34,38 @@ export component MainWindow inherits Window {
             MenuItem {
                 title: MachineState.running ? "Pause" : "Run";
                 shortcut: @keys(F5);
-                enabled: !MachineState.faulted;
+                enabled: !MachineState.faulted && !LauncherState.visible;
                 activated => { MachineState.toggle-pause(); }
             }
 
             MenuItem {
                 title: "Reset";
                 shortcut: @keys(F12);
+                enabled: !LauncherState.visible;
                 activated => { MachineState.reset(); }
             }
 
             MenuItem {
                 title: "Restart";
                 shortcut: @keys(Shift + F12);
+                enabled: !LauncherState.visible;
                 activated => { MachineState.restart(); }
             }
 
             MenuSeparator { }
+
+            MenuItem {
+                title: LauncherState.visible ? "Back to the Machine" : "Open the Launcher";
+                shortcut: @keys(F2);
+                enabled: !LauncherState.visible || LauncherState.can-resume;
+                activated => {
+                    if (LauncherState.visible) {
+                        LauncherState.resume();
+                    } else {
+                        LauncherState.open();
+                    }
+                }
+            }
 
             MenuItem {
                 title: "Quit";
@@ -62,6 +79,7 @@ export component MainWindow inherits Window {
 
             for drive[index] in MachineState.drives: Menu {
                 title: drive.name;
+                enabled: drive.connected && !LauncherState.visible;
 
                 MenuItem {
                     title: "Insert a Disk...";
@@ -79,6 +97,7 @@ export component MainWindow inherits Window {
 
             MenuItem {
                 title: "Load a ROM...";
+                enabled: !LauncherState.visible;
                 activated => { MachineState.load-rom(); }
             }
         }
@@ -135,6 +154,12 @@ export component MainWindow inherits Window {
 
     callback quit();
 
+    // The launcher fades out while the machine appears behind it.
+    property <bool> launcher-visible: LauncherState.visible;
+    property <float> launcher-opacity: self.launcher-visible ? 1 : 0;
+    animate launcher-opacity { duration: Theme.smooth; easing: ease-out; }
+    changed launcher-visible => { keys.focus(); }
+
     // The bars never take the focus, so all typing goes to the machine.
     forward-focus: keys;
     keys := FocusScope {
@@ -142,6 +167,17 @@ export component MainWindow inherits Window {
             if (root.about-visible && event.text == Key.Escape) {
                 root.about-visible = false;
                 return accept;
+            }
+            if (LauncherState.visible) {
+                if (event.text == Key.Return && LauncherState.problem == "") {
+                    LauncherState.launch();
+                    return accept;
+                }
+                if (event.text == Key.Escape && LauncherState.can-resume) {
+                    LauncherState.resume();
+                    return accept;
+                }
+                return reject;
             }
             MachineState.key-pressed(event.text, event.modifiers.control, event.modifiers.meta) ? accept : reject
         }
@@ -157,6 +193,13 @@ export component MainWindow inherits Window {
         }
 
         StatusBar { }
+    }
+
+    if root.launcher-opacity > 0: Launcher {
+        width: 100%;
+        height: 100%;
+        opacity: root.launcher-opacity;
+        about => { root.about-visible = true; }
     }
 
     if root.about-visible: AboutPanel {

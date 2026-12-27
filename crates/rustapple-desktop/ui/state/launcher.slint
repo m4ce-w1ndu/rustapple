@@ -1,0 +1,73 @@
+// What a window needs to know about the launcher (REQ-UI-013, REQ-UI-014,
+// REQ-UI-019).
+
+// A file that the machine can use.
+export struct FileChoice {
+    title: string,
+    // The name of the chosen file, or empty.
+    file: string,
+    // What the file is for, or where one was found.
+    hint: string,
+    hard-disk: bool,
+    rom: bool,
+    // Whether the present choices have any use for it.
+    needed: bool,
+}
+
+// An expansion slot and what is in it.
+export struct SlotView {
+    label: string,
+    card: string,
+    used: bool,
+}
+
+export global LauncherState {
+    in-out property <bool> visible;
+    // Whether a machine is waiting behind the launcher.
+    in property <bool> can-resume;
+
+    // Saved profiles and the one that is being edited, or -1.
+    in property <[string]> profiles;
+    in property <int> profile: -1;
+    in-out property <string> name;
+    // The outcome of saving or starting, if there is something to say.
+    in property <string> message;
+
+    // What to start from: 0 for BASIC, 1 for a floppy disk, 2 for a hard disk
+    // and 3 for a ROM.
+    in property <int> start;
+    in property <[string]> models;
+    in-out property <int> model;
+    in property <[string]> memory-sizes;
+    in property <int> memory;
+    in property <string> memory-note;
+    in property <[FileChoice]> files;
+
+    // Where the two controllers are. Entry 0 stands for not installed.
+    in property <[string]> slot-names;
+    in-out property <int> disk-slot;
+    in-out property <int> hard-disk-slot;
+    in property <[SlotView]> slots;
+
+    // What is missing, or else a summary of the machine.
+    in property <string> problem;
+    in property <string> summary;
+
+    callback open();
+    callback resume();
+    callback launch();
+
+    callback new-profile();
+    callback select-profile(index: int);
+    callback save-profile();
+    callback delete-profile();
+    callback rename(name: string);
+
+    callback select-start(index: int);
+    callback select-model(index: int);
+    callback select-memory(index: int);
+    callback select-disk-slot(slot: int);
+    callback select-hard-disk-slot(slot: int);
+    callback choose-file(index: int);
+    callback clear-file(index: int);
+}

@@ -1,3 +1,4 @@
+import { LauncherState } from "../state/launcher.slint";
 import { MachineState } from "../state/machine.slint";
 import { DriveSlot } from "drive_slot.slint";
 import { IconButton } from "icon_button.slint";
@@ -25,6 +26,14 @@ export component CommandBar inherits Rectangle {
     HorizontalLayout {
         padding: Theme.spacing;
         spacing: 4px;
+
+        IconButton {
+            icon: @image-url("../icons/launcher.svg");
+            description: "Open the launcher (F2)";
+            clicked => { LauncherState.open(); }
+        }
+
+        Separator { }
 
         IconButton {
             icon: MachineState.running ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");

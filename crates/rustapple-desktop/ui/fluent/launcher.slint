@@ -1,0 +1,432 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { FileChoice, LauncherState, SlotView } from "../state/launcher.slint";
+import { MachineState } from "../state/machine.slint";
+import { ChoiceCard, Pressable, SectionTitle, Segments, SettingRow } from "controls.slint";
+import { IconButton } from "icon_button.slint";
+import { Theme } from "theme.slint";
+
+// One saved profile in the side bar (REQ-UI-014).
+component ProfileItem inherits Pressable {
+    height: 36px;
+    border-radius: Theme.radius;
+    background: self.pressed ? Theme.pressed
+        : self.has-hover ? Theme.hover
+        : self.chosen ? Theme.selected
+        : transparent;
+    animate background { duration: Theme.quick; }
+
+    if root.chosen: Rectangle {
+        x: 0;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.text-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// The logo and the saved profiles (REQ-UI-012, REQ-UI-014).
+component SideBar inherits Rectangle {
+    callback about();
+
+    width: 236px;
+    background: Theme.layer;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            padding: 6px;
+            padding-bottom: 18px;
+            spacing: 12px;
+
+            Image {
+                source: @image-url("../../../../assets/logo.svg");
+                width: 44px;
+                height: 44px;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Text {
+                    text: "RustApple II";
+                    color: Theme.text;
+                    font-size: Theme.subtitle-size;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: "Apple II emulator";
+                    color: Theme.text-muted;
+                    font-size: Theme.small-text-size;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 6px;
+
+            SectionTitle {
+                text: "Machines";
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            IconButton {
+                icon: @image-url("../icons/add.svg");
+                description: "Set up a new machine";
+                clicked => { LauncherState.new-profile(); }
+            }
+        }
+
+        if LauncherState.profiles.length == 0: HorizontalLayout {
+            padding-left: 6px;
+
+            Text {
+                text: "Machines that you save appear here.";
+                color: Theme.text-faint;
+                font-size: Theme.small-text-size;
+                wrap: word-wrap;
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+
+                for name[index] in LauncherState.profiles: ProfileItem {
+                    label: name;
+                    chosen: LauncherState.profile == index;
+                    clicked => { LauncherState.select-profile(index); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 6px;
+
+            Text {
+                text: "Version " + MachineState.version;
+                color: Theme.text-faint;
+                font-size: Theme.small-text-size;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            IconButton {
+                icon: @image-url("../icons/info.svg");
+                description: "About RustApple II";
+                clicked => { root.about(); }
+            }
+        }
+    }
+
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+}
+
+// One expansion slot as it would look on the main board (REQ-UI-013).
+component SlotCell inherits Rectangle {
+    in property <SlotView> slot;
+
+    height: 62px;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.slot.used ? Theme.accent : Theme.border;
+    background: root.slot.used ? Theme.hover : transparent;
+
+    VerticalLayout {
+        padding: 6px;
+        alignment: center;
+        spacing: 2px;
+
+        Text {
+            text: root.slot.label;
+            color: Theme.text-muted;
+            font-size: 11px;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: root.slot.card;
+            color: root.slot.used ? Theme.text : Theme.text-faint;
+            font-size: 11px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The view that opens before a machine starts (REQ-UI-013, REQ-UI-014).
+export component Launcher inherits Rectangle {
+    callback about();
+
+    // Deleting asks for a second click.
+    property <bool> deleting;
+
+    background: Theme.window;
+
+    // Keeps clicks away from the machine behind the launcher.
+    TouchArea { }
+
+    HorizontalLayout {
+        SideBar {
+            about => { root.about(); }
+        }
+
+        VerticalLayout {
+            scroll := ScrollView {
+                vertical-stretch: 1;
+
+                HorizontalLayout {
+                    padding: 28px;
+                    padding-top: 24px;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: start;
+
+                        Text {
+                            text: "Start a machine";
+                            color: Theme.text;
+                            font-size: Theme.title-size;
+                            font-weight: 600;
+                        }
+
+                        HorizontalLayout {
+                            padding-top: 4px;
+                            spacing: 8px;
+
+                            LineEdit {
+                                text <=> LauncherState.name;
+                                placeholder-text: "Name of this machine";
+                                horizontal-stretch: 1;
+                                edited(text) => { LauncherState.rename(text); }
+                                accepted => { LauncherState.save-profile(); }
+                            }
+
+                            Button {
+                                text: "Save";
+                                enabled: LauncherState.name != "";
+                                clicked => { LauncherState.save-profile(); }
+                            }
+
+                            if LauncherState.profile >= 0: Button {
+                                text: root.deleting ? "Really delete?" : "Delete";
+                                clicked => {
+                                    if (root.deleting) {
+                                        LauncherState.delete-profile();
+                                    }
+                                    root.deleting = !root.deleting;
+                                }
+                            }
+
+                            if root.deleting && LauncherState.profile >= 0: Button {
+                                text: "Keep";
+                                clicked => { root.deleting = false; }
+                            }
+                        }
+
+                        SectionTitle { text: "Start from"; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            ChoiceCard {
+                                icon: @image-url("../icons/prompt.svg");
+                                title: "RustApple BASIC";
+                                note: "Built in. Needs no files.";
+                                chosen: LauncherState.start == 0;
+                                clicked => { LauncherState.select-start(0); }
+                            }
+
+                            ChoiceCard {
+                                icon: @image-url("../icons/disk.svg");
+                                title: "Floppy disk";
+                                note: "An image of a 5.25-inch disk.";
+                                chosen: LauncherState.start == 1;
+                                clicked => { LauncherState.select-start(1); }
+                            }
+
+                            ChoiceCard {
+                                icon: @image-url("../icons/hard-disk.svg");
+                                title: "Hard disk";
+                                note: "A ProDOS volume of up to 32 MB.";
+                                chosen: LauncherState.start == 2;
+                                clicked => { LauncherState.select-start(2); }
+                            }
+
+                            ChoiceCard {
+                                icon: @image-url("../icons/chip.svg");
+                                title: "Your own ROM";
+                                note: "The prompt of a ROM file.";
+                                chosen: LauncherState.start == 3;
+                                clicked => { LauncherState.select-start(3); }
+                            }
+                        }
+
+                        if LauncherState.start != 0: SectionTitle { text: "Files"; }
+
+                        if LauncherState.start != 0: VerticalLayout {
+                            // Files without a use take no room, so each row brings
+                            // its own distance to the next.
+                            spacing: 0px;
+
+                            for file[index] in LauncherState.files: Rectangle {
+                                height: file.needed ? 64px : 0px;
+
+                                if file.needed: SettingRow {
+                                    y: 0;
+                                    height: 60px;
+                                    icon: file.rom ? @image-url("../icons/chip.svg")
+                                        : file.hard-disk ? @image-url("../icons/hard-disk.svg")
+                                        : @image-url("../icons/disk.svg");
+                                    title: file.title;
+                                    note: file.file != "" ? file.file : file.hint;
+
+                                    if file.file != "": Button {
+                                        text: "Remove";
+                                        clicked => { LauncherState.clear-file(index); }
+                                    }
+
+                                    Button {
+                                        text: "Browse...";
+                                        clicked => { LauncherState.choose-file(index); }
+                                    }
+                                }
+                            }
+                        }
+
+                        SectionTitle { text: "Machine"; }
+
+                        if LauncherState.start == 0: SettingRow {
+                            icon: @image-url("../icons/monitor.svg");
+                            title: "Model";
+                            note: "A ROM of your own brings its model with it.";
+
+                            ComboBox {
+                                width: 210px;
+                                model: LauncherState.models;
+                                current-index <=> LauncherState.model;
+                                selected => { LauncherState.select-model(self.current-index); }
+                            }
+                        }
+
+                        SettingRow {
+                            icon: @image-url("../icons/memory.svg");
+                            title: "Memory";
+                            note: LauncherState.memory-note;
+
+                            Segments {
+                                choices: LauncherState.memory-sizes;
+                                current: LauncherState.memory;
+                                selected(index) => { LauncherState.select-memory(index); }
+                            }
+                        }
+
+                        SectionTitle { text: "Expansion cards"; }
+
+                        SettingRow {
+                            icon: @image-url("../icons/disk.svg");
+                            title: "Disk II controller";
+                            note: "Two floppy drives. Software expects them in slot 6.";
+
+                            ComboBox {
+                                width: 150px;
+                                model: LauncherState.slot-names;
+                                current-index <=> LauncherState.disk-slot;
+                                selected => { LauncherState.select-disk-slot(self.current-index); }
+                            }
+                        }
+
+                        SettingRow {
+                            icon: @image-url("../icons/hard-disk.svg");
+                            title: "Hard disk controller";
+                            note: "Two ProDOS volumes. Slot 7 is the usual place.";
+
+                            ComboBox {
+                                width: 150px;
+                                model: LauncherState.slot-names;
+                                current-index <=> LauncherState.hard-disk-slot;
+                                selected => { LauncherState.select-hard-disk-slot(self.current-index); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            for slot in LauncherState.slots: SlotCell {
+                                slot: slot;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Stays in place while the settings scroll.
+            Rectangle {
+                height: 64px;
+                background: Theme.layer;
+
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    padding: 16px;
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    spacing: 8px;
+
+                    Text {
+                        text: LauncherState.message != "" ? LauncherState.message
+                            : LauncherState.problem != "" ? LauncherState.problem
+                            : LauncherState.summary;
+                        color: LauncherState.message == "" && LauncherState.problem != "" ? Theme.caution : Theme.text-muted;
+                        font-size: Theme.text-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+
+                    if LauncherState.can-resume: Button {
+                        text: "Back to the machine";
+                        clicked => { LauncherState.resume(); }
+                    }
+
+                    Button {
+                        text: "Start";
+                        primary: true;
+                        min-width: 120px;
+                        enabled: LauncherState.problem == "";
+                        clicked => { LauncherState.launch(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -10,8 +10,17 @@ pub mod emulator;
 pub mod inspector;
 pub mod keyboard;
 pub mod launch;
+pub mod launcher;
 pub mod media;
 pub mod meter;
 pub mod pacer;
 pub mod profile;
 pub mod rom_folder;
+
+/// The code Slint generates from the files in `ui`.
+///
+/// This is the only place where unsafe code is accepted (REQ-MAINT-003).
+#[allow(missing_docs, unsafe_code)]
+mod ui {
+    slint::include_modules!();
+}
