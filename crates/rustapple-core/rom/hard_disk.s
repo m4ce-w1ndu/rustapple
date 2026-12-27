@@ -5,7 +5,7 @@
 ; card by the second, fourth, sixth and eighth byte and then call the driver
 ; with their request in page zero, as the ProDOS block interface describes.
 
-COMMAND = $42           ; 0 status, 1 read, 2 write, 3 format
+COMMAND = $42           ; read is 1, write is 2, and 0 asks for the status
 UNIT    = $43           ; the slot in bits 4 to 6, the drive in bit 7
 BUFFER  = $44           ; two bytes
 BLOCK   = $46           ; two bytes

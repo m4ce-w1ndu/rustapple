@@ -1701,7 +1701,7 @@ errrange:
         .text "NUMBER OUT OF RANGE"
         .byte 0
 errzero:
-        .text "DIVISION BY ZERO"
+        .text "CANNOT DIVIDE BY 0"
         .byte 0
 errline:
         .text "NO SUCH LINE"

@@ -195,7 +195,7 @@ LIST
 #[test]
 fn mistakes_are_explained() {
     for (lines, expected) in [
-        ("PRINT 1/0\n", "OOPS: DIVISION BY ZERO"),
+        ("PRINT 1/0\n", "OOPS: CANNOT DIVIDE BY 0"),
         ("PRONT 1\n", "OOPS: NOT UNDERSTOOD"),
         ("PRINT 99999\n", "OOPS: NUMBER TOO BIG"),
         ("10 GOTO 50\nRUN\n", "OOPS: NO SUCH LINE IN LINE 10"),
