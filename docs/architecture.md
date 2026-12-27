@@ -1,10 +1,10 @@
-# RustApple II architecture
+# RustApple architecture
 
-This document describes how RustApple II is divided and how data moves through it. The requirements it refers to are in [requirements.md](requirements.md), which also records what is working today. Parts of the design described here that have no code yet are named as such.
+This document describes how RustApple is divided and how data moves through it. The requirements it refers to are in [requirements.md](requirements.md), which also records what is working today. Parts of the design described here that have no code yet are named as such.
 
 ## Crates
 
-The workspace has two crates. The dependency goes one way only: the frontend knows about the core, and the core knows nothing about the frontend.
+The workspace has a frontend and a core for each family of computers. The dependency goes one way only: the frontend knows about the cores, and they know nothing about the frontend or about each other.
 
 ```mermaid
 flowchart TD
@@ -13,11 +13,15 @@ flowchart TD
         mobile[rustapple-mobile, future]
     end
     core[rustapple-core]
+    mac[rustapple-mac]
     desktop --> core
+    desktop -. planned .-> mac
     mobile -.-> core
 ```
 
 `rustapple-core` is the Apple II itself. It holds the processor, memory, soft switches, keyboard latch, speaker, drives and framebuffer. It also holds the tools that look into the machine: the description of the instruction set, the disassembler, the assembler, the debugger and the names of the memory regions. It uses only the Rust standard library and has no access to files, clocks, windows or sound devices (REQ-PLAT-001). Everything it needs arrives as an argument, which makes a run repeatable and easy to test.
+
+`rustapple-mac` is the Macintosh with a 68k processor, which begins with the Macintosh Plus. It follows the same rules as `rustapple-core` and shares no code with it, because the two families have hardly anything in common. The desktop program does not use it yet.
 
 `rustapple-desktop` is the program the user starts. It owns the Slint window and the launcher, keeps the profiles, decides when to run the next frame, translates key presses, and reports faults. It also owns the file dialogs and the sound device.
 
@@ -28,6 +32,30 @@ flowchart TD
 The processor does not know what it is connected to. It runs against the `Bus` trait, which has one method to read a byte and one to write a byte. In the machine this is the `SystemBus`. In processor tests it is a plain array. Reads take `&mut self` because on an Apple II a read can change the machine: reading `$C030` clicks the speaker, and reading `$C050` turns on graphics.
 
 Time is measured in processor cycles. The processor finishes an instruction and reports its cycle count, and the bus then moves its devices forward by that amount. This gives instruction accuracy, not cycle accuracy: a speaker flip takes effect at the start of its instruction, up to a few microseconds early. That is enough for this stage. The Disk II is modelled one byte at a time, and a byte lasts 32 cycles, so it tolerates the difference. Finer timing could be added by letting the `Bus` trait report each cycle, without changing the frontend.
+
+## Inside the Macintosh core
+
+`Machine` contains a `Cpu`, a `SystemBus`, the `Sound` and the last finished `Frame`. The processor reaches everything through the `Bus` trait, as in the Apple II core, but in bytes and words with 24-bit addresses.
+
+Every access to the bus costs four cycles, and the function that makes the access counts them. An instruction only adds the time in which the chip calculates without using the bus. This keeps the timing of the many addressing modes out of the individual instructions. An instruction that cannot finish returns an `Exception`, which the `?` operator carries to the one place that handles it.
+
+```mermaid
+flowchart TD
+    cpu[Cpu executes an instruction] --> bus[SystemBus]
+    bus --> memory[RAM and ROM]
+    bus --> via[Via: timers and ports]
+    bus --> serial[Serial]
+    via --- clock[Clock]
+    via --- keyboard[Keyboard]
+    mouse[Mouse] --> serial
+    mouse --> via
+    cpu -- cycles --> line[Machine finishes lines]
+    line --> picture[Draw a line of the picture]
+    line --> sound[Play a byte of sound]
+    line --> blank[Report the vertical blank]
+```
+
+The beam sets the rhythm. A line takes 352 cycles. With each one, the machine draws a line of the picture and plays one byte of sound, because the real hardware fetches both from memory at that moment (REQ-MAC-007, REQ-MAC-011). The interface adapter runs at a tenth of the processor's speed.
 
 ## Memory and ROM
 

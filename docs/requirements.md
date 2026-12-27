@@ -1,6 +1,6 @@
-# RustApple II software requirements
+# RustApple software requirements
 
-This document says what RustApple II must do. Each requirement has a short, stable ID. Source code refers to these IDs in its doc comments, so a reader can go from a function to the reason it exists, and a search for an ID finds every piece of code that serves it.
+This document says what RustApple must do. RustApple II is the part that emulates the Apple II, and the requirements that start with REQ-MAC describe the part for the Macintosh. Each requirement has a short, stable ID. Source code refers to these IDs in its doc comments, so a reader can go from a function to the reason it exists, and a search for an ID finds every piece of code that serves it.
 
 IDs are never reused or renumbered. If a requirement is dropped, its entry stays here and is marked as withdrawn. New requirements take the next free number in their group.
 
@@ -191,6 +191,88 @@ Status: implemented. Raw images and 2IMG files in ProDOS order are accepted. Pro
 The user shall be able to create a blank floppy disk image, which the emulated machine can then format. An existing disk shall never be erased by this.
 
 Status: implemented.
+
+## Macintosh
+
+The goal is a machine that runs Mac OS 8.1, the last system for the 68k family. It needs a 68040, so the way there has three steps: a Macintosh Plus, a member of the Macintosh II family, and a Quadra. The entries below describe the first step.
+
+### REQ-MAC-001: 68000 processor
+
+The core shall emulate the Motorola 68000 with all its instructions, flags and addressing modes, and report how many clock cycles each instruction took.
+
+Status: implemented. Registers, flags, memory and time agree with 317,500 recorded results from the SingleStepTests project, which have to be supplied separately. In about one percent of them, all address errors, details of what the processor saves differ.
+
+### REQ-MAC-002: Exceptions and reset
+
+Interrupts, traps, privilege violations, address errors and the trace mode shall be handled as on the 68000. A second error during an address error shall stop the processor until a reset.
+
+Status: implemented. Bus errors are missing, since the Macintosh Plus does not raise them for the software in question.
+
+### REQ-MAC-003: Macintosh ROM
+
+The machine shall accept a ROM image from a Macintosh Plus that the user supplies, and refuse files with a wrong size, checksum or version with an explanation. No ROM is included.
+
+Status: implemented but not yet tried with a real ROM.
+
+### REQ-MAC-004: Memory map
+
+The machine shall have 1, 2 or 4 MB of memory and place it, the ROM and the devices at the addresses of the Macintosh Plus, including the arrangement after a reset.
+
+Status: partial. The disk controllers are missing. The time that the picture takes from the processor is not modelled.
+
+### REQ-MAC-005: Interface adapter
+
+The timers, ports, shift register and interrupts of the 6522 shall work as the system software expects.
+
+Status: implemented for the functions that the Macintosh uses.
+
+### REQ-MAC-006: Clock and settings
+
+The clock shall count seconds, and its 256 bytes of settings shall be readable and writable by both kinds of command.
+
+Status: partial. The settings are not yet kept when the program ends.
+
+### REQ-MAC-007: Screen
+
+The 512 by 342 pixels shall be drawn line by line from the main or the second picture in memory, 60.15 times per second.
+
+Status: implemented in the core. No window shows it yet.
+
+### REQ-MAC-008: Keyboard
+
+The keyboard shall answer the commands of the Macintosh and report keys going down and up.
+
+Status: implemented in the core. The keys of the host are not connected yet.
+
+### REQ-MAC-009: Mouse
+
+Movements shall reach the machine as the signals and interrupts of the original mouse, and the button as a level on its line.
+
+Status: implemented in the core. The mouse of the host is not connected yet.
+
+### REQ-MAC-010: Serial ports
+
+The two serial ports shall exist, so that software can look for devices on them.
+
+Status: partial. The ports behave as if nothing was connected.
+
+### REQ-MAC-011: Sound
+
+The sound shall be played from the main or the second buffer with the volume that the program sets.
+
+Status: implemented in the core and not yet connected to the host. The tone generator that needs no buffer is missing.
+
+### REQ-MAC-012: Floppy disks
+
+Disk images with 400 KB and 800 KB shall be readable and writable.
+
+Status: planned.
+
+### REQ-MAC-013: SCSI disks
+
+Hard disk images shall be readable and writable through the SCSI port, and the machine shall start from them.
+
+Status: planned.
 
 ## User interface
 
