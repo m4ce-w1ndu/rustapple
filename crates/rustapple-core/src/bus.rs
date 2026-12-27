@@ -3,6 +3,7 @@
 use crate::banking::{Bank, BankSwitches};
 use crate::cpu::Bus;
 use crate::disk::controller::DiskController;
+use crate::disk::hard_disk::HardDisk;
 use crate::display::DisplaySwitches;
 use crate::input::{KeyboardLatch, Paddles};
 use crate::memory::{Memory, MemorySize};
@@ -43,6 +44,8 @@ pub struct SystemBus {
     /// The Disk II controller with its drives. It exists even if no slot holds
     /// it, but nothing can reach it then.
     pub disk: DiskController,
+    /// The hard disk controller, which can be out of reach in the same way.
+    pub hard_disk: HardDisk,
 }
 
 impl SystemBus {
@@ -61,6 +64,7 @@ impl SystemBus {
             buttons: [false; 3],
             paddles: Paddles::default(),
             speaker: Speaker::new(sample_rate),
+            hard_disk: HardDisk::new(slots.slot_of(CardKind::HardDisk).unwrap_or(7)),
             slots,
             disk: DiskController::default(),
         }
@@ -166,10 +170,11 @@ impl SystemBus {
     }
 
     /// Reads the ROM of the card in a slot, if it has one (REQ-CORE-016,
-    /// REQ-DISK-003).
+    /// REQ-DISK-003, REQ-DISK-005).
     fn card_rom(&self, slot: usize, offset: u8) -> Option<u8> {
         match self.slots.card(slot) {
             CardKind::DiskII if self.disk.has_boot_rom() => Some(self.disk.read_boot_rom(offset)),
+            CardKind::HardDisk => self.hard_disk.read_rom(offset),
             _ => None,
         }
     }
@@ -182,7 +187,8 @@ impl SystemBus {
     fn access_card(&mut self, address: u16, value: Option<u8>) -> Option<u8> {
         let slot = usize::from(address >> 4 & 0x07);
         match self.slots.card(slot) {
-            CardKind::Empty | CardKind::HardDisk => None,
+            CardKind::Empty => None,
+            CardKind::HardDisk => self.hard_disk.access(address, value),
             CardKind::DiskII => {
                 let result = self.disk.access(address);
                 // Only the even addresses return data, and writes return none.

@@ -2,6 +2,7 @@
 
 pub mod controller;
 mod encoding;
+pub mod hard_disk;
 
 use std::error::Error;
 use std::fmt;

@@ -96,13 +96,13 @@ Status: implemented.
 
 The size of the memory shall be chosen when a machine is created. The Apple II and II Plus shall offer 48K, and 64K with a language card. The Apple IIe shall offer 64K, 128K with an auxiliary card, and larger sizes with an expanded auxiliary card whose banks are selected at `$C073`.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-CORE-016: Expansion slots
 
 The cards in slots 1 to 7 shall be chosen when a machine is created. Slots without a card shall behave like empty slots. A Disk II controller and a hard disk controller shall be available, and the design shall leave room for further cards.
 
-Status: planned.
+Status: implemented for the two disk controllers. Other cards, such as sound, serial and clock cards, are not available yet.
 
 ### REQ-CORE-017: Built-in BASIC
 
@@ -178,7 +178,7 @@ Status: planned.
 
 The core shall offer a hard disk controller with two volumes of up to 32 MB, which programs reach through the ProDOS block interface. The controller's firmware shall be written for this project, and the machine shall be able to start from the first volume. Volumes are write protected until REQ-DISK-004 is met.
 
-Status: planned.
+Status: implemented for reading. Raw images and 2IMG files in ProDOS order are accepted. ProDOS itself has not been tried yet.
 
 ## User interface
 
