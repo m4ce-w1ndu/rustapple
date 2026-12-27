@@ -180,12 +180,6 @@ impl Cpu {
             0x84 => self.store(bus, Mode::ZeroPage, self.y),
             0x94 => self.store(bus, Mode::ZeroPageX, self.y),
             0x8C => self.store(bus, Mode::Absolute, self.y),
-            // INX
-            0xE8 => {
-                self.x = self.x.wrapping_add(1);
-                self.status.set_zero_negative(self.x);
-                2
-            }
             // JMP to an absolute address
             0x4C => {
                 self.pc = self.fetch_word(bus);
@@ -193,6 +187,22 @@ impl Cpu {
             }
             // BNE
             0xD0 => self.branch(bus, !self.status.zero),
+            // Register transfers
+            0xAA => self.set_x(self.a),
+            0xA8 => self.set_y(self.a),
+            0x8A => self.set_a(self.x),
+            0x98 => self.set_a(self.y),
+            0xBA => self.set_x(self.sp),
+            // TXS is the only transfer that leaves the flags alone.
+            0x9A => {
+                self.sp = self.x;
+                2
+            }
+            // INX, INY, DEX and DEY
+            0xE8 => self.set_x(self.x.wrapping_add(1)),
+            0xC8 => self.set_y(self.y.wrapping_add(1)),
+            0xCA => self.set_x(self.x.wrapping_sub(1)),
+            0x88 => self.set_y(self.y.wrapping_sub(1)),
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -268,6 +278,30 @@ impl Cpu {
         self.y = value;
         self.status.set_zero_negative(value);
         cycles
+    }
+
+    /// Completes a two-cycle instruction whose result goes to A
+    /// (REQ-CORE-001).
+    fn set_a(&mut self, value: u8) -> u32 {
+        self.a = value;
+        self.status.set_zero_negative(value);
+        2
+    }
+
+    /// Completes a two-cycle instruction whose result goes to X
+    /// (REQ-CORE-001).
+    fn set_x(&mut self, value: u8) -> u32 {
+        self.x = value;
+        self.status.set_zero_negative(value);
+        2
+    }
+
+    /// Completes a two-cycle instruction whose result goes to Y
+    /// (REQ-CORE-001).
+    fn set_y(&mut self, value: u8) -> u32 {
+        self.y = value;
+        self.status.set_zero_negative(value);
+        2
     }
 }
 
@@ -487,5 +521,16 @@ mod tests {
             assert_eq!(cpu.step(&mut bus), Ok(5));
             assert_eq!(bus.read(0x2001 + u16::from(low)), 7);
         }
+    }
+
+    /// Checks that TXS keeps the flags and TSX sets them (REQ-CORE-001).
+    #[test]
+    fn stack_pointer_transfers() {
+        let (mut cpu, mut bus) = prepare(&[0x9A, 0xBA]);
+        cpu.x = 0;
+        cpu.step(&mut bus).unwrap();
+        assert!(!cpu.status.zero);
+        cpu.step(&mut bus).unwrap();
+        assert!(cpu.status.zero);
     }
 }
