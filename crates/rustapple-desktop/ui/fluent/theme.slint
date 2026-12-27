@@ -1,4 +1,5 @@
 import { Palette } from "std-widgets.slint";
+import { ToolsState } from "../state/tools.slint";
 
 // The colours and measurements of the Fluent shell (REQ-UI-001, REQ-UI-019).
 //
@@ -42,7 +43,7 @@ export global Theme {
     out property <length> small-text-size: 12px;
     out property <length> subtitle-size: 15px;
     out property <length> title-size: 26px;
-    out property <string> mono: "monospace";
+    out property <string> mono: ToolsState.code-font;
     out property <duration> quick: 100ms;
     out property <duration> smooth: 250ms;
 

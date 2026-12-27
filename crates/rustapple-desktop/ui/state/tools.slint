@@ -30,6 +30,9 @@ export global ToolsState {
     // The open panel: 0 for none, 1 for the debugger.
     in-out property <int> panel;
 
+    // An installed font in which all characters are equally wide.
+    in property <string> code-font;
+
     in property <[RegisterView]> registers;
     in property <[FlagView]> flags;
     in property <[CodeLine]> code;

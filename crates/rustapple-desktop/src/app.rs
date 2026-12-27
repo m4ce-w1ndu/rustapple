@@ -16,6 +16,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, 
 use crate::audio::Sound;
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
+use crate::fonts::code_font;
 use crate::inspector::parse_address;
 use crate::keyboard::{KeyQueue, translate};
 use crate::launch::{Launched, file_name, profile_for_files};
@@ -507,6 +508,7 @@ fn connect_launcher(window: &MainWindow, session: &Rc<RefCell<Session>>) {
 /// Connects the developer tools (REQ-UI-016).
 fn connect_tools(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     let state = window.global::<ToolsState>();
+    state.set_code_font(code_font().into());
     state.on_step_into(with_session(window, session, |session, window| {
         session.debug(window, Emulator::step_into);
     }));
