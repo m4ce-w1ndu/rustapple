@@ -63,18 +63,33 @@ impl std::error::Error for MediaError {}
 /// REQ-DISK-005, REQ-UI-004).
 ///
 /// Disk images are known by their extension. A `.po` file can hold either kind
-/// of disk, so there the size of a floppy disk decides. ROM files have no common one, but
-/// the two kinds differ in size.
+/// of disk, so there the size of a floppy disk decides. ROM files have no common
+/// extension, but the two kinds differ in size.
 ///
 /// # Errors
 ///
 /// Returns [`MediaError`] if the file cannot be read or used.
 pub fn read_media(path: &Path) -> Result<Media, MediaError> {
-    let size = fs::metadata(path).map_err(MediaError::Unreadable)?.len();
-    if size > MAX_FILE_SIZE {
+    let metadata = fs::metadata(path).map_err(MediaError::Unreadable)?;
+    if metadata.len() > MAX_FILE_SIZE {
         return Err(MediaError::Unknown);
     }
     let data = fs::read(path).map_err(MediaError::Unreadable)?;
+    let mut media = recognise(path, data)?;
+    // A file that must not be changed behaves like a disk without a notch.
+    if metadata.permissions().readonly() {
+        match &mut media {
+            Media::Disk(disk) => disk.set_write_protected(true),
+            Media::Volume(volume) => volume.set_write_protected(true),
+            Media::SystemRom(_) | Media::DiskRom(_) => {}
+        }
+    }
+    Ok(media)
+}
+
+/// Finds out what the contents of a file are (REQ-CORE-005, REQ-DISK-001,
+/// REQ-DISK-005, REQ-UI-004).
+fn recognise(path: &Path, data: Vec<u8>) -> Result<Media, MediaError> {
     let extension = path.extension().and_then(|extension| extension.to_str());
     let is_floppy_size = data.len() == DiskFormat::ProDosOrder.image_size();
     let is_volume = extension.is_some_and(|extension| {
