@@ -42,13 +42,13 @@ Status: implemented.
 
 The core shall support the 16K language card and the auxiliary 64K of the Apple IIe, including the switches that select them.
 
-Status: partial. The language card works. The auxiliary memory is missing.
+Status: implemented. The IIe always has its auxiliary 64K.
 
 ### REQ-CORE-007: Soft switches
 
 Reading or writing a soft switch address shall change the machine state as the hardware does. The display switches at `$C050` to `$C057` respond to reads as well as writes.
 
-Status: partial. All switches of the II Plus work except the cassette port, the paddles and the annunciators. The Apple IIe switches are missing.
+Status: partial. The memory and display switches of all models work. The cassette port and the annunciators are missing.
 
 ### REQ-CORE-008: Frame loop
 
@@ -66,7 +66,7 @@ Status: implemented.
 
 The core shall accept three push buttons, read at `$C061` to `$C063`, and four paddle positions, timed through `$C070` and `$C064` to `$C067`.
 
-Status: partial. The buttons can be read, but no frontend sets them. Paddle timing is missing.
+Status: partial. The core supports buttons and paddles, but no frontend sets them.
 
 ### REQ-CORE-011: Speaker
 
@@ -84,13 +84,13 @@ Status: implemented.
 
 With a suitable ROM and no disk, the machine shall start to a working BASIC prompt. Applesoft shall start by itself on the II Plus and IIe. On the original Apple II, whose ROM starts in the system monitor, Integer BASIC shall start with Control+B as it does on the hardware.
 
-Status: planned.
+Status: implemented. A test runs a line of BASIC on ROMs that the user supplies. It passes for all four models.
 
 ### REQ-CORE-014: Floating bus
 
 Reading an address that no device answers shall return the byte that the video circuit is fetching at that moment. Some programs use this to follow the picture as it is drawn.
 
-Status: planned.
+Status: implemented.
 
 ## Video
 
@@ -110,19 +110,19 @@ Status: implemented.
 
 The core shall draw 40 column text, lo-res, hi-res and mixed modes from display memory, followed by 80 column text and the double resolution modes of the Apple IIe.
 
-Status: partial. Text, lo-res, hi-res and mixed modes work, using a character set drawn for this project. The Apple IIe modes are missing, and changes made partway down the screen are not shown.
+Status: partial. All modes work, using a character set drawn for this project. The graphic symbols of the enhanced IIe, known as MouseText, appear as inverse capitals. Double hi-res colours are exact for solid areas but not for fine detail.
 
 ### REQ-VIDEO-004: Drawing in step with the processor
 
 Each line of the picture shall be drawn when the machine reaches it, so that a program which changes the display partway down the screen gets the picture it expects. On the Apple IIe, a program shall be able to tell from `$C019` whether the screen is being drawn.
 
-Status: planned.
+Status: implemented for whole lines. A change takes effect at the start of the line in which it happens.
 
 ### REQ-VIDEO-005: Monitor types
 
 The core shall be able to draw for a colour monitor and for white, green and amber monochrome monitors. A monochrome picture shall show the individual dots of the video signal without colour effects.
 
-Status: planned.
+Status: implemented.
 
 ## Disk
 
@@ -210,19 +210,19 @@ Status: implemented.
 
 The user shall be able to load a system ROM and a Disk II ROM from files. The program shall also accept ROM and disk image files as command line arguments, so that a file can be opened with it directly, and shall load ROMs from a documented folder when it starts.
 
-Status: implemented. ROMs have to be chosen again each time the program starts, unless they are named on the command line.
+Status: implemented. The [ROM guide](roms.md) describes the folder.
 
 ### REQ-UI-011: Choosing the monitor
 
 The user shall be able to switch between the monitor types of the core. The picture shall change at once, even while the machine is paused.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-012: Logo and program information
 
 The program shall have an original logo, used as the window icon and inside the window. An information panel shall show the logo, the version and the licenses, including the attribution that Slint's license asks for.
 
-Status: planned.
+Status: implemented. On Wayland the icon appears once the desktop file is installed.
 
 ## Platforms
 
