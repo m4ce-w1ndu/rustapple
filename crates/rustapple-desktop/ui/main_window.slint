@@ -1,4 +1,5 @@
 import { Display } from "components/display.slint";
+import { DriveSlot } from "components/drive_slot.slint";
 import { IconButton } from "components/icon_button.slint";
 import { StatusBar } from "components/status_bar.slint";
 import { Theme } from "components/theme.slint";
@@ -17,11 +18,17 @@ export component MainWindow inherits Window {
     in property <bool> can-run: true;
     in property <string> status;
 
+    // The names of the inserted disks, empty if there is none, and the drive
+    // that is turning, or -1 (REQ-UI-004, REQ-UI-005).
+    in property <[string]> disks: ["", ""];
+    in property <int> active-drive: -1;
+
     callback toggle-pause();
     callback reset();
     callback restart();
     // Drives are numbered from 0.
     callback load-disk(drive: int);
+    callback eject-disk(drive: int);
     callback load-rom();
     // Called with the text of the key and the state of its modifiers. Returns
     // whether the machine took the key (REQ-UI-006).
@@ -67,17 +74,15 @@ export component MainWindow inherits Window {
 
             ToolbarSeparator { }
 
-            IconButton {
-                icon: @image-url("icons/disk.svg");
-                text: "Disk 1";
-                clicked => { root.load-disk(0); }
+            for disk[drive] in root.disks: DriveSlot {
+                number: drive + 1;
+                disk: disk;
+                active: root.active-drive == drive;
+                insert => { root.load-disk(drive); }
+                eject => { root.eject-disk(drive); }
             }
 
-            IconButton {
-                icon: @image-url("icons/disk.svg");
-                text: "Disk 2";
-                clicked => { root.load-disk(1); }
-            }
+            ToolbarSeparator { }
 
             IconButton {
                 icon: @image-url("icons/chip.svg");

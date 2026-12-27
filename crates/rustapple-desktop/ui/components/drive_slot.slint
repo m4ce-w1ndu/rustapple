@@ -1,0 +1,71 @@
+import { IconButton } from "icon_button.slint";
+import { Theme } from "theme.slint";
+
+// One disk drive, with its light, its disk and a button to eject it
+// (REQ-DISK-002, REQ-UI-004, REQ-UI-005).
+export component DriveSlot inherits Rectangle {
+    in property <int> number;
+    // The name of the inserted disk, or empty.
+    in property <string> disk;
+    in property <bool> active;
+    callback insert();
+    callback eject();
+
+    property <bool> loaded: root.disk != "";
+
+    width: 178px;
+    height: Theme.control-height;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
+
+    accessible-role: button;
+    accessible-label: "Drive " + root.number + ", " + (root.loaded ? root.disk : "empty");
+    accessible-action-default => { touch.clicked(); }
+
+    touch := TouchArea {
+        clicked => { root.insert(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        spacing: 8px;
+
+        // The light on the front of the drive.
+        Rectangle {
+            width: 8px;
+
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.active ? Theme.bad : Theme.border;
+            }
+        }
+
+        Text {
+            text: root.number;
+            color: Theme.text-muted;
+            font-size: Theme.text-size;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+
+        Text {
+            text: root.loaded ? root.disk : "Insert disk";
+            color: root.loaded ? Theme.text : Theme.text-muted;
+            font-size: Theme.text-size;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        if root.loaded: IconButton {
+            icon: @image-url("../icons/eject.svg");
+            description: "Eject the disk in drive " + root.number;
+            clicked => { root.eject(); }
+        }
+    }
+}

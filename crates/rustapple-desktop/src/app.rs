@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use rfd::AsyncFileDialog;
 use rustapple_core::machine::MachineConfig;
-use slint::{ComponentHandle, Timer, TimerMode, Weak};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
 use crate::audio::Sound;
 use crate::display::FrameImage;
@@ -45,6 +45,8 @@ struct Session {
     keys: KeyQueue,
     display: FrameImage,
     audio: Sound,
+    /// The names of the inserted disks, empty for an empty drive.
+    disk_names: Rc<VecModel<SharedString>>,
 }
 
 impl Session {
@@ -59,11 +61,12 @@ impl Session {
             keys: KeyQueue::default(),
             display: FrameImage::default(),
             audio,
+            disk_names: Rc::new(VecModel::from(vec![SharedString::new(); 2])),
         }
     }
 
     /// Runs the frames that are due and shows the newest one (REQ-CORE-008,
-    /// REQ-UI-007).
+    /// REQ-UI-005, REQ-UI-007).
     fn tick(&mut self, window: &MainWindow, now: Instant) {
         let state_before = self.emulator.state();
         for _ in 0..self.pacer.frames_due(now) {
@@ -73,6 +76,8 @@ impl Session {
         if let Some(image) = self.display.take() {
             window.set_frame(image);
         }
+        let active = self.emulator.active_drive();
+        window.set_active_drive(active.map_or(-1, |drive| drive as i32));
         // A frame can end in a fault. Checking for a change keeps other
         // messages in the status line until something happens.
         if self.emulator.state() != state_before {
@@ -109,9 +114,20 @@ impl Session {
             }
             Err(error) => (format!("Cannot use {name}: {error}."), false),
         };
+        if is_disk {
+            self.disk_names.set_row_data(drive, name.as_ref().into());
+        }
         self.show_state(window);
         window.set_status(message.into());
         is_disk
+    }
+
+    /// Handles the eject button of a drive (REQ-UI-004).
+    fn eject_disk(&mut self, window: &MainWindow, drive: usize) {
+        self.emulator.eject(drive);
+        self.disk_names.set_row_data(drive, SharedString::new());
+        self.show_state(window);
+        window.set_status(slint::format!("Drive {} is empty.", drive + 1));
     }
 
     /// Loads several files, such as those named on the command line
@@ -241,6 +257,17 @@ pub fn run() -> Result<(), slint::PlatformError> {
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
     window.on_restart(with_session(&window, &session, Session::restart));
+    window.set_disks(ModelRc::from(session.borrow().disk_names.clone()));
+    window.on_eject_disk({
+        let window = window.as_weak();
+        let session = Rc::clone(&session);
+        move |drive| {
+            if let Some(window) = window.upgrade() {
+                let drive = usize::from(drive != 0);
+                session.borrow_mut().eject_disk(&window, drive);
+            }
+        }
+    });
     window.on_load_disk({
         let window = window.as_weak();
         let session = Rc::clone(&session);
