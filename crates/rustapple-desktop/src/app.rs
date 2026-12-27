@@ -8,7 +8,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::audio::SilentAudio;
 use crate::display::FrameImage;
-use crate::emulator::Emulator;
+use crate::emulator::{Emulator, RunState};
 use crate::keyboard::KeyQueue;
 use crate::pacer::FramePacer;
 
@@ -59,6 +59,50 @@ impl Session {
         if let Some(image) = self.display.take() {
             window.set_frame(image);
         }
+        self.show_state(window);
+    }
+
+    /// Handles the Run and Pause button (REQ-UI-003).
+    fn toggle_pause(&mut self, window: &MainWindow) {
+        self.emulator.toggle_pause();
+        self.pacer.restart();
+        self.show_state(window);
+    }
+
+    /// Handles the Reset button (REQ-UI-003).
+    fn reset(&mut self, window: &MainWindow) {
+        self.emulator.reset();
+        self.pacer.restart();
+        self.show_state(window);
+    }
+
+    /// Updates the controls to match the machine (REQ-UI-003).
+    ///
+    /// Slint ignores a property that is set to its current value, so calling
+    /// this often costs nothing.
+    fn show_state(&self, window: &MainWindow) {
+        let state = self.emulator.state();
+        window.set_running(state == RunState::Running);
+        window.set_can_run(!matches!(state, RunState::Faulted(_)));
+    }
+}
+
+/// Turns a session method into a callback for the window or timer
+/// (REQ-UI-001).
+///
+/// The callback holds only a weak reference to the window. A strong one would
+/// make the window own itself and never be freed.
+fn with_session(
+    window: &MainWindow,
+    session: &Rc<RefCell<Session>>,
+    action: impl Fn(&mut Session, &MainWindow) + 'static,
+) -> impl Fn() + 'static {
+    let window = window.as_weak();
+    let session = Rc::clone(session);
+    move || {
+        if let Some(window) = window.upgrade() {
+            action(&mut session.borrow_mut(), &window);
+        }
     }
 }
 
@@ -74,17 +118,18 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     let session = Rc::new(RefCell::new(Session::new()));
 
+    window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
+    window.on_reset(with_session(&window, &session, Session::reset));
+
     // The timer stops when it is dropped, so it has to outlive the event loop.
     let timer = Timer::default();
-    timer.start(TimerMode::Repeated, TICK_INTERVAL, {
-        let window = window.as_weak();
-        let session = Rc::clone(&session);
-        move || {
-            if let Some(window) = window.upgrade() {
-                session.borrow_mut().tick(&window, Instant::now());
-            }
-        }
-    });
+    timer.start(
+        TimerMode::Repeated,
+        TICK_INTERVAL,
+        with_session(&window, &session, |session, window| {
+            session.tick(window, Instant::now());
+        }),
+    );
 
     window.run()
 }

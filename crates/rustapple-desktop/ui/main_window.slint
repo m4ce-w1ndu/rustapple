@@ -1,9 +1,17 @@
+import { VerticalBox } from "std-widgets.slint";
+import { ControlBar } from "components/control_bar.slint";
 import { Display } from "components/display.slint";
 
 // The main window of the desktop frontend (REQ-UI-001).
 export component MainWindow inherits Window {
     // The picture made by the core (REQ-VIDEO-001).
     in property <image> frame;
+    // The state of the machine, used to label and enable the controls.
+    in property <bool> running;
+    in property <bool> can-run: true;
+
+    callback toggle-pause();
+    callback reset();
 
     title: "RustApple II";
     preferred-width: 1160px;
@@ -11,7 +19,18 @@ export component MainWindow inherits Window {
     min-width: 580px;
     min-height: 460px;
 
-    Display {
-        frame: root.frame;
+    VerticalBox {
+        ControlBar {
+            vertical-stretch: 0;
+            running: root.running;
+            can-run: root.can-run;
+            toggle-pause => { root.toggle-pause(); }
+            reset => { root.reset(); }
+        }
+
+        Display {
+            vertical-stretch: 1;
+            frame: root.frame;
+        }
     }
 }

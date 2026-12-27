@@ -1,0 +1,25 @@
+import { Button, HorizontalBox } from "std-widgets.slint";
+
+// The machine controls (REQ-UI-003). The component only reports clicks. What
+// they do is decided by the window that contains it.
+export component ControlBar inherits HorizontalBox {
+    in property <bool> running;
+    // False after a fault, when only a reset helps.
+    in property <bool> can-run: true;
+
+    callback toggle-pause();
+    callback reset();
+
+    alignment: start;
+
+    Button {
+        text: root.running ? "Pause" : "Run";
+        enabled: root.can-run;
+        clicked => { root.toggle-pause(); }
+    }
+
+    Button {
+        text: "Reset";
+        clicked => { root.reset(); }
+    }
+}
