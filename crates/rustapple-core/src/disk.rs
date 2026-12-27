@@ -1,5 +1,8 @@
 //! Disk images and drives.
 
+use std::error::Error;
+use std::fmt;
+
 /// Tracks on a standard 5.25 inch disk.
 const TRACKS: usize = 35;
 
@@ -44,6 +47,64 @@ impl DiskFormat {
     }
 }
 
+/// The reason a disk image was refused (REQ-DISK-001).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskSizeError {
+    /// Size the format requires, in bytes.
+    pub expected: usize,
+    /// Size of the refused image, in bytes.
+    pub actual: usize,
+}
+
+impl fmt::Display for DiskSizeError {
+    /// Explains the size mismatch in plain words (REQ-DISK-001).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the disk image must be {} bytes, but this one has {}",
+            self.expected, self.actual
+        )
+    }
+}
+
+impl Error for DiskSizeError {}
+
+/// The contents of one disk (REQ-DISK-001).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskImage {
+    format: DiskFormat,
+    data: Vec<u8>,
+}
+
+impl DiskImage {
+    /// Checks and wraps the bytes of an image file (REQ-DISK-001).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DiskSizeError`] if the size does not fit the format.
+    pub fn new(format: DiskFormat, data: Vec<u8>) -> Result<Self, DiskSizeError> {
+        let expected = format.image_size();
+        if data.len() != expected {
+            return Err(DiskSizeError {
+                expected,
+                actual: data.len(),
+            });
+        }
+        Ok(Self { format, data })
+    }
+
+    /// Returns the layout of the image (REQ-DISK-001).
+    pub fn format(&self) -> DiskFormat {
+        self.format
+    }
+
+    /// Returns the image in the same layout as its file (REQ-DISK-001,
+    /// REQ-DISK-004).
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.data
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +122,19 @@ mod tests {
             assert_eq!(format.image_size(), size);
         }
         assert_eq!(DiskFormat::from_extension("txt"), None);
+    }
+
+    /// Checks that only an image of the right size is accepted
+    /// (REQ-DISK-001).
+    #[test]
+    fn image_size_is_checked() {
+        assert!(DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).is_ok());
+        assert_eq!(
+            DiskImage::new(DiskFormat::Nibble, vec![0; 143_360]),
+            Err(DiskSizeError {
+                expected: 232_960,
+                actual: 143_360,
+            })
+        );
     }
 }
