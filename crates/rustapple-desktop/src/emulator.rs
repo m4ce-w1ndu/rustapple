@@ -22,6 +22,17 @@ pub enum RunState {
     Faulted(CpuError),
 }
 
+impl RunState {
+    /// Explains a fault and what to do about it, or returns an empty text if
+    /// there is none (REQ-CORE-012, REQ-UI-005).
+    pub fn explanation(&self) -> String {
+        match self {
+            Self::Running | Self::Paused => String::new(),
+            Self::Faulted(fault) => format!("{fault}. Press Reset to start again."),
+        }
+    }
+}
+
 /// A machine that can be run, paused and reset (REQ-UI-003).
 #[derive(Debug)]
 pub struct Emulator {
@@ -178,12 +189,12 @@ impl Emulator {
 }
 
 impl fmt::Display for RunState {
-    /// Describes the state for the status line (REQ-UI-005).
+    /// Names the state for the status bar (REQ-UI-005).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Running => write!(f, "Running"),
             Self::Paused => write!(f, "Paused"),
-            Self::Faulted(fault) => write!(f, "Stopped: {fault}. Press Reset to start again."),
+            Self::Faulted(_) => write!(f, "Stopped"),
         }
     }
 }
@@ -282,8 +293,8 @@ mod tests {
         let mut emulator = Emulator::new(MachineConfig::default(), faulty_rom());
         frames_shown(&mut emulator);
         assert_eq!(
-            emulator.state().to_string(),
-            "Stopped: unsupported opcode $D2 at $D2D2. Press Reset to start again."
+            emulator.state().explanation(),
+            "unsupported opcode $D2 at $D2D2. Press Reset to start again."
         );
     }
 

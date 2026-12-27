@@ -14,6 +14,7 @@ use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
 use crate::keyboard::{KeyQueue, translate};
 use crate::media::{Media, read_media};
+use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
 use crate::rom_folder::{find_roms, rom_folder};
 
@@ -42,6 +43,7 @@ const DISK_EXTENSIONS: [&str; 8] = ["dsk", "do", "po", "nib", "DSK", "DO", "PO",
 struct Session {
     emulator: Emulator,
     pacer: FramePacer,
+    meter: SpeedMeter,
     keys: KeyQueue,
     display: FrameImage,
     audio: Sound,
@@ -58,6 +60,7 @@ impl Session {
         Self {
             emulator: Emulator::with_diagnostic_rom(config),
             pacer: FramePacer::default(),
+            meter: SpeedMeter::default(),
             keys: KeyQueue::default(),
             display: FrameImage::default(),
             audio,
@@ -69,17 +72,28 @@ impl Session {
     /// REQ-UI-005, REQ-UI-007).
     fn tick(&mut self, window: &MainWindow, now: Instant) {
         let state_before = self.emulator.state();
-        for _ in 0..self.pacer.frames_due(now) {
+        let due = self.pacer.frames_due(now);
+        for _ in 0..due {
             self.emulator
                 .run_frame(&mut self.keys, &mut self.display, &mut self.audio);
         }
         if let Some(image) = self.display.take() {
             window.set_frame(image);
         }
+        if state_before == RunState::Running {
+            let speed = self.meter.update(now, self.emulator.cycles(), due);
+            if let Some(speed) = speed {
+                window.set_speed(slint::format!(
+                    "{:.2} MHz  {:.0} FPS",
+                    speed.megahertz,
+                    speed.frames
+                ));
+            }
+        }
         let active = self.emulator.active_drive();
         window.set_active_drive(active.map_or(-1, |drive| drive as i32));
         // A frame can end in a fault. Checking for a change keeps other
-        // messages in the status line until something happens.
+        // messages in the status bar until something happens.
         if self.emulator.state() != state_before {
             self.show_state(window);
         }
@@ -89,6 +103,7 @@ impl Session {
     fn toggle_pause(&mut self, window: &MainWindow) {
         self.emulator.toggle_pause();
         self.pacer.restart();
+        self.meter.restart();
         self.show_state(window);
     }
 
@@ -96,6 +111,7 @@ impl Session {
     fn reset(&mut self, window: &MainWindow) {
         self.emulator.reset();
         self.pacer.restart();
+        self.meter.restart();
         self.show_state(window);
     }
 
@@ -114,11 +130,13 @@ impl Session {
             }
             Err(error) => (format!("Cannot use {name}: {error}."), false),
         };
+        // Loading a ROM restarts the machine and with it the cycle count.
+        self.meter.restart();
         if is_disk {
             self.disk_names.set_row_data(drive, name.as_ref().into());
         }
         self.show_state(window);
-        window.set_status(message.into());
+        window.set_message(message.into());
         is_disk
     }
 
@@ -127,7 +145,7 @@ impl Session {
         self.emulator.eject(drive);
         self.disk_names.set_row_data(drive, SharedString::new());
         self.show_state(window);
-        window.set_status(slint::format!("Drive {} is empty.", drive + 1));
+        window.set_message(slint::format!("Drive {} is empty.", drive + 1));
     }
 
     /// Loads several files, such as those named on the command line
@@ -147,6 +165,7 @@ impl Session {
     fn restart(&mut self, window: &MainWindow) {
         self.emulator.restart();
         self.pacer.restart();
+        self.meter.restart();
         self.show_state(window);
     }
 
@@ -176,13 +195,18 @@ impl Session {
         }
     }
 
-    /// Updates the controls and the status line to match the machine
+    /// Updates the controls and the status bar to match the machine
     /// (REQ-UI-003, REQ-UI-005).
     fn show_state(&self, window: &MainWindow) {
         let state = self.emulator.state();
         window.set_running(state == RunState::Running);
         window.set_can_run(!matches!(state, RunState::Faulted(_)));
-        window.set_status(slint::format!("{state}"));
+        window.set_state(slint::format!("{state}"));
+        window.set_message(state.explanation().into());
+        window.set_model(slint::format!("{}", self.emulator.model()));
+        if state != RunState::Running {
+            window.set_speed(SharedString::new());
+        }
     }
 }
 
@@ -246,7 +270,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     session.borrow().show_state(&window);
     if let Some(error) = sound_error {
-        window.set_status(slint::format!("Running without sound: {error}"));
+        window.set_message(slint::format!("No sound: {error}"));
     }
     // Files from the command line come last, so that they win over the folder.
     let folder_roms = rom_folder().map_or_else(Vec::new, |folder| find_roms(&folder));

@@ -1,13 +1,70 @@
-import { HorizontalBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
 
-// A line of text about the machine and the last action (REQ-UI-005).
-export component StatusBar inherits HorizontalBox {
+// A short piece of information in the status bar.
+component StatusText inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.small-text-size;
+    vertical-alignment: center;
+}
+
+// The strip below the display: the state of the machine and the last message
+// on the left, model and speed on the right (REQ-UI-005).
+export component StatusBar inherits Rectangle {
+    in property <bool> running;
+    in property <bool> faulted;
+    in property <string> state;
     in property <string> message;
+    in property <string> model;
+    in property <string> speed;
 
-    Text {
-        text: root.message;
-        overflow: elide;
-        vertical-alignment: center;
-        accessible-role: text;
+    height: 30px;
+    vertical-stretch: 0;
+    background: Theme.surface;
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 9px;
+
+        Rectangle {
+            width: 8px;
+
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.faulted ? Theme.bad : root.running ? Theme.good : Theme.accent;
+            }
+        }
+
+        StatusText {
+            text: root.state;
+            color: Theme.text;
+        }
+
+        StatusText {
+            text: root.message;
+            color: root.faulted ? Theme.bad : Theme.text-muted;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        StatusText {
+            text: root.model;
+        }
+
+        StatusText {
+            text: root.speed;
+            horizontal-alignment: right;
+            // Wide enough for the usual numbers, so that nothing moves when
+            // they change.
+            min-width: 124px;
+        }
     }
 }

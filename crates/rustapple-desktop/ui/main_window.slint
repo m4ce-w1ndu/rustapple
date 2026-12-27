@@ -16,7 +16,10 @@ export component MainWindow inherits Window {
     // The state of the machine (REQ-UI-003, REQ-UI-005).
     in property <bool> running;
     in property <bool> can-run: true;
-    in property <string> status;
+    in property <string> state;
+    in property <string> message;
+    in property <string> model;
+    in property <string> speed;
 
     // The names of the inserted disks, empty if there is none, and the drive
     // that is turning, or -1 (REQ-UI-004, REQ-UI-005).
@@ -98,7 +101,12 @@ export component MainWindow inherits Window {
         }
 
         StatusBar {
-            message: root.status;
+            running: root.running;
+            faulted: !root.can-run;
+            state: root.state;
+            message: root.message;
+            model: root.model;
+            speed: root.speed;
         }
     }
 }
