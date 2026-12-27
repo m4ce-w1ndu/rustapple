@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the release packages for Linux and Windows (REQ-PLAT-005).
+# Builds the release packages for Linux and Windows (REQ-PLAT-005,
+# REQ-PLAT-006).
 #
 # This runs on a Linux computer with podman, cargo-xwin, cargo-about, llvm and
 # zip. The results are in target/package. Releases are made with this script and
@@ -88,5 +89,5 @@ find "$out/$linux" "$out/$windows" -exec touch -d "@$source_date" {} +
 cd "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner -c "$linux" | gzip -9n >"$linux.tar.gz"
 TZ=UTC zip -qrX9 "$windows.zip" "$windows"
-sha256sum "$linux.tar.gz" "$windows.zip" >SHA256SUMS
-cat SHA256SUMS
+cd - >/dev/null
+scripts/system-packages.sh

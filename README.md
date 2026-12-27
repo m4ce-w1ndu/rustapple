@@ -8,7 +8,15 @@ It emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with 48 KB 
 
 ## Installing
 
-Each release has a package for Linux and one for Windows, both for 64-bit Intel and AMD processors. Unpack it and start `rustapple-desktop`. The Linux package needs glibc 2.35 or later, which came with Ubuntu 22.04. On macOS you have to build the program yourself, and nobody has tried that yet.
+Each [release](https://github.com/m4ce-w1ndu/rustapple-ii/releases) has packages for 64-bit Intel and AMD processors. Download the one for your system and install it from the folder it is in:
+
+```sh
+sudo apt install ./rustapple-ii_*_amd64.deb          # Debian 12, Ubuntu 22.04 or later
+sudo dnf install ./rustapple-ii-*.x86_64.rpm         # Fedora
+sudo pacman -U rustapple-ii-*-x86_64.pkg.tar.zst     # Arch Linux
+```
+
+RustApple II then appears in the application menu. For Windows and other Linux systems there are archives. Unpack one and start `rustapple-desktop`. The Linux program needs glibc 2.35 or later. On macOS you have to build the program yourself, and nobody has tried that yet.
 
 ## Building
 
@@ -21,7 +29,7 @@ cargo test --workspace
 
 A debug build works too, but uses several times as much processor time.
 
-`scripts/package.sh` builds the release packages for Linux and Windows on a Linux computer. It needs podman, cargo-xwin, cargo-about, LLVM and zip.
+`scripts/package.sh` builds all release packages on a Linux computer. It needs podman, cargo-xwin, cargo-about, LLVM and zip.
 
 ## Running
 

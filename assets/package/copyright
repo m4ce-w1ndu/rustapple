@@ -1,0 +1,11 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: RustApple II
+Source: https://github.com/m4ce-w1ndu/rustapple-ii
+
+Files: *
+Copyright: the RustApple II authors
+License: MIT or Apache-2.0
+ The full texts are in LICENSE-MIT and LICENSE-APACHE in this folder.
+Comment:
+ The program contains Slint, whose license is in LICENSE-SLINT.md, and the
+ projects listed in THIRD-PARTY-LICENSES.html.

@@ -372,6 +372,12 @@ A release shall offer packages for Linux and Windows that run without a compiler
 
 Status: implemented for x86-64 processors. The Linux package needs glibc 2.35 or later, which came with Ubuntu 22.04.
 
+### REQ-PLAT-006: Packages for Linux distributions
+
+A release shall offer packages that the package managers of Debian, Fedora and Arch Linux can install. They shall name the libraries the program needs and add it to the application menu.
+
+Status: implemented for x86-64 processors. The packages are not signed and not part of any distribution's own collection.
+
 ## Maintainability
 
 ### REQ-MAINT-001: Traceability
