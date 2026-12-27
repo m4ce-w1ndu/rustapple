@@ -8,9 +8,14 @@
 // (REQ-MAINT-003).
 #![forbid(unsafe_code)]
 
+pub mod bus;
 pub mod clock;
 pub mod cpu;
 pub mod keyboard;
+pub mod machine;
 pub mod mouse;
+pub mod rom;
 pub mod serial;
+pub mod sound;
 pub mod via;
+pub mod video;
