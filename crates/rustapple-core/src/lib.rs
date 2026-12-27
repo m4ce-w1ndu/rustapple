@@ -11,3 +11,4 @@ pub mod input;
 pub mod memory;
 pub mod speaker;
 pub mod timing;
+pub mod video;
