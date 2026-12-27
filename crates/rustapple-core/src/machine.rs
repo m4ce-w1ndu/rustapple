@@ -1,0 +1,112 @@
+//! The complete emulated computer.
+
+use crate::bus::SystemBus;
+use crate::cpu::{Cpu, CpuVariant};
+use crate::disk::DiskDrive;
+use crate::memory::RomSizeError;
+
+/// Settings chosen when a machine is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MachineConfig {
+    /// The processor model (REQ-CORE-001).
+    pub cpu: CpuVariant,
+    /// Audio samples per second (REQ-CORE-011).
+    pub sample_rate: u32,
+}
+
+impl Default for MachineConfig {
+    /// Describes an Apple II Plus with 44.1 kHz sound (REQ-CORE-001,
+    /// REQ-CORE-011).
+    fn default() -> Self {
+        Self {
+            cpu: CpuVariant::Nmos6502,
+            sample_rate: 44_100,
+        }
+    }
+}
+
+/// An Apple II with its processor, memory, devices and drives.
+///
+/// The parts are public so that tests and debugging tools can inspect them.
+#[derive(Debug, Clone)]
+pub struct Machine {
+    /// The processor.
+    pub cpu: Cpu,
+    /// Memory and the devices reached by address.
+    pub bus: SystemBus,
+    /// The two disk drives (REQ-DISK-002).
+    pub drives: [DiskDrive; 2],
+    /// Cycles executed since the machine was created.
+    cycles: u64,
+}
+
+impl Machine {
+    /// Creates a machine with the given system ROM and resets it
+    /// (REQ-CORE-003, REQ-CORE-005).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RomSizeError`] if the ROM image has the wrong size.
+    pub fn new(config: MachineConfig, rom: &[u8]) -> Result<Self, RomSizeError> {
+        let mut bus = SystemBus::new(config.sample_rate);
+        bus.memory.load_rom(rom)?;
+        let mut machine = Self {
+            cpu: Cpu::new(config.cpu),
+            bus,
+            drives: Default::default(),
+            cycles: 0,
+        };
+        machine.reset();
+        Ok(machine)
+    }
+
+    /// Resets the processor and keeps memory, switches and disks
+    /// (REQ-CORE-003).
+    ///
+    /// The II Plus has no reset line to its soft switches. The system ROM sets
+    /// them when it starts.
+    pub fn reset(&mut self) {
+        let cycles = self.cpu.reset(&mut self.bus);
+        self.advance(cycles);
+    }
+
+    /// Returns the cycles executed since the machine was created
+    /// (REQ-CORE-002).
+    pub fn cycles(&self) -> u64 {
+        self.cycles
+    }
+
+    /// Moves time forward for every device (REQ-CORE-002, REQ-CORE-011).
+    fn advance(&mut self, cycles: u32) {
+        self.cycles += u64::from(cycles);
+        self.bus.speaker.advance(cycles);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::ROM_SIZE;
+
+    /// Returns a machine whose ROM starts `program` at `$D000` on reset
+    /// (REQ-MAINT-002, REQ-MAINT-004).
+    fn machine_with(program: &[u8]) -> Machine {
+        let mut rom = vec![0; ROM_SIZE];
+        rom[..program.len()].copy_from_slice(program);
+        rom[0x2FFC..0x2FFE].copy_from_slice(&0xD000_u16.to_le_bytes());
+        Machine::new(MachineConfig::default(), &rom).unwrap()
+    }
+
+    /// Checks that a reset restarts the ROM and preserves RAM
+    /// (REQ-CORE-003).
+    #[test]
+    fn reset_keeps_ram() {
+        let mut machine = machine_with(&[]);
+        machine.bus.memory.write(0x0300, 0x99);
+        machine.cpu.pc = 0x1234;
+        machine.reset();
+        assert_eq!(machine.cpu.pc, 0xD000);
+        assert_eq!(machine.bus.memory.read(0x0300), 0x99);
+        assert_eq!(machine.cycles(), 14);
+    }
+}

@@ -10,6 +10,7 @@ pub mod disk;
 pub mod display;
 pub mod host;
 pub mod input;
+pub mod machine;
 pub mod memory;
 pub mod speaker;
 pub mod timing;
