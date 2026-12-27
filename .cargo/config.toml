@@ -1,0 +1,4 @@
+# Builds the C runtime into the Windows program, so that it runs without the
+# Visual C++ redistributable package (REQ-PLAT-005).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

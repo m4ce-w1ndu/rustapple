@@ -352,7 +352,7 @@ Status: implemented.
 
 The desktop frontend shall build and run on Linux, Windows and macOS from the same source.
 
-Status: partial. The program has been run on Linux. It passes the compiler's checks for Windows but has not been run there, and macOS has not been tried.
+Status: partial. The program has been run on Linux. The Windows build passes all tests and runs under Wine, but has not been tried on Windows itself. macOS has not been tried.
 
 ### REQ-PLAT-003: Mobile systems
 
@@ -365,6 +365,12 @@ Status: partial. The core passes the compiler's checks for iOS and Android. No m
 Input, video and audio shall cross the boundary between core and frontend through small traits defined by the core, so that each frontend can supply its own implementation.
 
 Status: implemented.
+
+### REQ-PLAT-005: Packages
+
+A release shall offer packages for Linux and Windows that run without a compiler and without anything that has to be installed first on a usual desktop. They shall contain the licenses of all parts, and no ROMs or disk images. The version and the icon shall be visible to the system.
+
+Status: implemented for x86-64 processors. The Linux package needs glibc 2.35 or later, which came with Ubuntu 22.04.
 
 ## Maintainability
 

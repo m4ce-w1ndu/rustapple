@@ -30,6 +30,7 @@ features = [
 ]
 
 [build-dependencies]
+embed-resource = "3"
 slint-build = "1.19"
 
 [lints]

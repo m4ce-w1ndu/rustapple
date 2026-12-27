@@ -1,0 +1,30 @@
+// The icon and the version that Windows shows for the program (REQ-PLAT-005).
+// The build script passes the numbers from Cargo.toml.
+#include <winver.h>
+
+1 ICON "logo.ico"
+
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "RustApple II"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", "rustapple-desktop"
+            VALUE "LegalCopyright", "MIT or Apache License 2.0"
+            VALUE "OriginalFilename", "rustapple-desktop.exe"
+            VALUE "ProductName", "RustApple II"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 0x4B0
+    END
+END
