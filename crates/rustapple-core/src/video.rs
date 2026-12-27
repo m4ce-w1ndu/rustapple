@@ -110,6 +110,9 @@ const COLUMNS: usize = 40;
 /// Rows of text on the screen.
 const TEXT_ROWS: usize = 24;
 
+/// First of the four rows that show text in mixed mode.
+const MIXED_TEXT_START: usize = 20;
+
 /// Position of black in the colour table.
 const BLACK: usize = 0;
 
@@ -130,7 +133,11 @@ pub fn draw_screen(
 ) {
     let flash = frame_number / FLASH_FRAMES % 2 == 1;
     for row in 0..TEXT_ROWS {
-        draw_text_row(frame, memory, switches.page2, row, flash);
+        if switches.text || (switches.mixed && row >= MIXED_TEXT_START) {
+            draw_text_row(frame, memory, switches.page2, row, flash);
+        } else {
+            draw_lores_row(frame, memory, switches.page2, row);
+        }
     }
 }
 
@@ -171,6 +178,28 @@ fn draw_text_row(frame: &mut FrameBuffer, memory: &Memory, page2: bool, row: usi
 fn draw_wide_pixel(frame: &mut FrameBuffer, x: usize, y: usize, colour: usize) {
     frame.set_pixel(x * 2, y, LORES_COLOURS[colour]);
     frame.set_pixel(x * 2 + 1, y, LORES_COLOURS[colour]);
+}
+
+/// Draws one row of lo-res blocks (REQ-VIDEO-003).
+///
+/// Lo-res uses the memory of the text screen. Each byte is two blocks, with
+/// the upper block in the low half of the byte.
+fn draw_lores_row(frame: &mut FrameBuffer, memory: &Memory, page2: bool, row: usize) {
+    let address = text_row_address(page2, row);
+    for column in 0..COLUMNS {
+        let blocks = memory.read(address + column as u16);
+        for line in 0..CELL_HEIGHT {
+            let colour = if line < CELL_HEIGHT / 2 {
+                blocks & 0x0F
+            } else {
+                blocks >> 4
+            };
+            for pixel in 0..CELL_WIDTH {
+                let x = column * CELL_WIDTH + pixel;
+                draw_wide_pixel(frame, x, row * CELL_HEIGHT + line, usize::from(colour));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -238,5 +267,24 @@ mod tests {
             assert_eq!(colour_at(&frame, 7, 0), WHITE);
             assert_eq!(colour_at(&frame, 14, 0), flashing);
         }
+    }
+
+    /// Checks the order of lo-res blocks and the text below them in mixed mode
+    /// (REQ-VIDEO-003).
+    #[test]
+    fn lores_with_mixed_text() {
+        let mut memory = Memory::new();
+        memory.write(0x0400, 0x9D);
+        memory.write(text_row_address(false, 20), 0x20);
+        let switches = DisplaySwitches {
+            text: false,
+            mixed: true,
+            ..DisplaySwitches::default()
+        };
+        let mut frame = FrameBuffer::new();
+        draw_screen(&mut frame, &memory, switches, 0);
+        assert_eq!(colour_at(&frame, 0, 3), 0x0D);
+        assert_eq!(colour_at(&frame, 0, 4), 0x09);
+        assert_eq!(colour_at(&frame, 0, 160), WHITE);
     }
 }
