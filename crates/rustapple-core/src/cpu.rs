@@ -77,6 +77,11 @@ impl Status {
             | u8::from(self.negative) << 7
     }
 
+    /// Returns the flags as one byte, for display (REQ-DEBUG-004).
+    pub fn bits(self) -> u8 {
+        self.to_byte(true)
+    }
+
     /// Unpacks the flags from a byte pulled off the stack (REQ-CORE-001).
     fn from_byte(byte: u8) -> Self {
         Self {
@@ -147,6 +152,11 @@ impl Cpu {
             pc: 0,
             status: Status::default(),
         }
+    }
+
+    /// Returns which processor this is (REQ-CORE-001, REQ-DEBUG-002).
+    pub fn variant(&self) -> CpuVariant {
+        self.variant
     }
 
     /// Says whether this is the 65C02 (REQ-CORE-001).

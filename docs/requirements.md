@@ -320,13 +320,13 @@ Status: implemented.
 
 The core shall execute single instructions, step over subroutine calls and stop at breakpoints. Stepping shall not change the timing of the machine.
 
-Status: planned.
+Status: implemented. Stepping can also run to the end of a subroutine.
 
 ### REQ-DEBUG-005: Memory inspection
 
 The core shall let a tool read any address as the processor would see it, without the side effects that a real access has, and say which region the address belongs to.
 
-Status: planned.
+Status: implemented.
 
 ## Platforms
 

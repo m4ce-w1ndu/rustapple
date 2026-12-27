@@ -2,6 +2,7 @@
 
 use crate::bus::SystemBus;
 use crate::cpu::{Cpu, CpuError, CpuVariant};
+use crate::debugger::{Debugger, Goal, StopReason};
 use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::memory::MemorySize;
 use crate::rom::{Model, SystemRom};
@@ -43,6 +44,8 @@ pub struct Machine {
     pub cpu: Cpu,
     /// Memory and the devices reached by address.
     pub bus: SystemBus,
+    /// Breakpoints and unfinished steps (REQ-DEBUG-004).
+    pub debugger: Debugger,
     /// The monitor that pictures are drawn for (REQ-VIDEO-005).
     pub monitor: Monitor,
     /// Cycles executed since the machine was created.
@@ -78,6 +81,7 @@ impl Machine {
             model,
             cpu: Cpu::new(variant),
             bus,
+            debugger: Debugger::default(),
             monitor: Monitor::default(),
             cycles: 0,
             frame_end: 0,
@@ -91,6 +95,7 @@ impl Machine {
 
     /// Resets the processor and keeps memory and disks (REQ-CORE-003).
     pub fn reset(&mut self) {
+        self.debugger.cancel();
         self.bus.reset();
         let cycles = self.cpu.reset(&mut self.bus);
         self.advance(cycles);
@@ -117,21 +122,67 @@ impl Machine {
         self.bus.advance(cycles);
     }
 
-    /// Executes instructions until one frame's worth of cycles has passed, and
-    /// draws the picture along the way (REQ-CORE-008, REQ-VIDEO-004).
+    /// Executes one instruction and draws the lines it completes
+    /// (REQ-CORE-001, REQ-CORE-008, REQ-VIDEO-004).
     ///
-    /// The end of the frame is a fixed point in time. If the last instruction
+    /// The end of a frame is a fixed point in time. If the last instruction
     /// passes it, the next frame starts late and is shorter, so no cycles are
     /// gained or lost.
-    fn run_frame_cycles(&mut self) -> Result<(), CpuError> {
-        self.frame_end += u64::from(CYCLES_PER_FRAME);
-        self.next_line = 0;
-        while self.cycles < self.frame_end {
-            let cycles = self.cpu.step(&mut self.bus)?;
-            self.advance(cycles);
-            self.draw_finished_lines();
+    fn execute(&mut self) -> Result<(), CpuError> {
+        if self.is_frame_done() {
+            self.frame_end += u64::from(CYCLES_PER_FRAME);
+            self.next_line = 0;
+        }
+        let cycles = self.cpu.step(&mut self.bus)?;
+        self.advance(cycles);
+        self.draw_finished_lines();
+        if self.is_frame_done() {
+            self.frame_number += 1;
         }
         Ok(())
+    }
+
+    /// Says whether the current frame is over (REQ-CORE-008).
+    fn is_frame_done(&self) -> bool {
+        self.cycles >= self.frame_end
+    }
+
+    /// Executes a single instruction while the machine is stopped
+    /// (REQ-DEBUG-004).
+    ///
+    /// Time passes for all devices as usual. The sound of a single instruction
+    /// is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns the fault if the processor cannot continue (REQ-CORE-012).
+    pub fn step(&mut self) -> Result<(), CpuError> {
+        self.debugger.cancel();
+        self.execute()?;
+        self.bus.speaker.clear_samples();
+        Ok(())
+    }
+
+    /// Prepares to run until the next instruction, treating a subroutine call
+    /// as one (REQ-DEBUG-004).
+    ///
+    /// Returns whether the machine has to run for this. If the instruction is
+    /// not a call, [`Machine::step`] does the same and nothing is prepared.
+    pub fn step_over(&mut self) -> bool {
+        const JSR: u8 = 0x20;
+        let is_call = self.bus.peek(self.cpu.pc) == JSR;
+        if is_call {
+            self.debugger.finish_when(Goal::Return {
+                address: self.cpu.pc.wrapping_add(3),
+                sp: self.cpu.sp,
+            });
+        }
+        is_call
+    }
+
+    /// Prepares to run until the current subroutine returns (REQ-DEBUG-004).
+    pub fn step_out(&mut self) {
+        self.debugger.finish_when(Goal::Leave { sp: self.cpu.sp });
     }
 
     /// Draws one line into the frame (REQ-VIDEO-003).
@@ -162,6 +213,10 @@ impl Machine {
     /// Runs one video frame and exchanges input, picture and sound with the
     /// host (REQ-CORE-008, REQ-PLAT-004).
     ///
+    /// If the debugger stops the machine first, the reason is returned and the
+    /// next call continues the same frame (REQ-DEBUG-004). The picture is then
+    /// delivered as it is in memory at that moment.
+    ///
     /// # Errors
     ///
     /// Returns the fault if the processor cannot continue (REQ-CORE-012). No
@@ -171,7 +226,7 @@ impl Machine {
         input: &mut impl InputSource,
         video: &mut impl VideoOutput,
         audio: &mut impl AudioOutput,
-    ) -> Result<(), CpuError> {
+    ) -> Result<Option<StopReason>, CpuError> {
         let state = input.poll();
         if let Some(key) = state.key {
             self.bus.keyboard.press(key);
@@ -179,14 +234,28 @@ impl Machine {
         self.bus.buttons = state.buttons;
         self.bus.paddles.positions = state.paddles;
 
-        self.run_frame_cycles()?;
-
-        self.frame_number += 1;
-        video.present(&self.frame);
+        let reason = self.run_to_frame_end()?;
+        if reason.is_some() {
+            self.refresh(video);
+        } else {
+            video.present(&self.frame);
+        }
 
         audio.queue_samples(self.bus.speaker.samples());
         self.bus.speaker.clear_samples();
-        Ok(())
+        Ok(reason)
+    }
+
+    /// Executes instructions until the frame is over or the debugger stops the
+    /// machine (REQ-CORE-008, REQ-DEBUG-004).
+    fn run_to_frame_end(&mut self) -> Result<Option<StopReason>, CpuError> {
+        loop {
+            self.execute()?;
+            let reason = self.debugger.check(&self.cpu);
+            if reason.is_some() || self.is_frame_done() {
+                return Ok(reason);
+            }
+        }
     }
 
     /// Draws the whole picture again from the current state and passes it on
@@ -243,7 +312,7 @@ mod tests {
         let mut machine = machine_with(&[0x4C, 0x00, 0xD0]);
         let start = machine.cycles();
         for _ in 0..100 {
-            machine.run_frame_cycles().unwrap();
+            machine.run_to_frame_end().unwrap();
         }
         let elapsed = machine.cycles() - start;
         assert!((1_703_000..1_703_003).contains(&elapsed));
@@ -333,7 +402,7 @@ mod tests {
             0x0D, 0xD0,
         ]);
         machine.bus.display.text = true;
-        machine.run_frame_cycles().unwrap();
+        machine.run_to_frame_end().unwrap();
         // Zeros are inverse @ signs as text, and black blocks in lo-res.
         let is_black = |y: usize| {
             let start = y * FRAME_WIDTH * 4;
@@ -355,5 +424,64 @@ mod tests {
         assert_eq!((video.frames, machine.cycles()), (1, cycles));
         // The first cell is an inverse @ sign, whose corner is lit.
         assert_eq!(machine.frame.as_bytes()[..3], [0xFF, 0xB0, 0x20]);
+    }
+
+    /// Runs a frame without a host and returns why it stopped (REQ-MAINT-002).
+    fn run(machine: &mut Machine) -> Option<StopReason> {
+        let mut host = HeadlessHost::default();
+        let (mut video, mut audio) = (HeadlessHost::default(), HeadlessHost::default());
+        machine
+            .run_frame(&mut host, &mut video, &mut audio)
+            .unwrap()
+    }
+
+    /// Checks stepping into, over and out of a subroutine that calls itself
+    /// (REQ-DEBUG-004).
+    #[test]
+    fn steps_treat_calls_as_asked() {
+        // D000: LDX #2, JSR $D008, JMP $D005. D008: DEX, BEQ $D00E,
+        // JSR $D008, RTS.
+        let mut machine = machine_with(&[
+            0xA2, 0x02, 0x20, 0x08, 0xD0, 0x4C, 0x05, 0xD0, 0xCA, 0xF0, 0x03, 0x20, 0x08, 0xD0,
+            0x60,
+        ]);
+        assert!(!machine.step_over());
+        machine.step().unwrap();
+        assert_eq!(machine.cpu.pc, 0xD002);
+
+        let before = machine.clone();
+        assert!(machine.step_over());
+        assert_eq!(run(&mut machine), Some(StopReason::Finished));
+        assert_eq!((machine.cpu.pc, machine.cpu.x), (0xD005, 0));
+
+        let mut machine = before;
+        machine.step().unwrap();
+        assert_eq!(machine.cpu.pc, 0xD008);
+        machine.step_out();
+        assert_eq!(run(&mut machine), Some(StopReason::Finished));
+        assert_eq!(machine.cpu.pc, 0xD005);
+    }
+
+    /// Checks that a breakpoint stops the machine each time it is reached, and
+    /// that stopping does not change the length of a frame (REQ-CORE-008,
+    /// REQ-DEBUG-004).
+    #[test]
+    fn breakpoints_stop_without_changing_time() {
+        // INX, JMP $D000
+        let program = [0xE8, 0x4C, 0x00, 0xD0];
+        let mut free = machine_with(&program);
+        run(&mut free);
+
+        let mut machine = machine_with(&program);
+        machine.debugger.toggle_breakpoint(0xD001);
+        for x in 1..=3 {
+            let reason = run(&mut machine);
+            assert_eq!(reason, Some(StopReason::Breakpoint(0xD001)));
+            assert_eq!(machine.cpu.x, x);
+        }
+        assert!(!machine.debugger.toggle_breakpoint(0xD001));
+        assert_eq!(run(&mut machine), None);
+        assert_eq!(machine.cycles(), free.cycles());
+        assert_eq!(machine.cpu.x, free.cpu.x);
     }
 }
