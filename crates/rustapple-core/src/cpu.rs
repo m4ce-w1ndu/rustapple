@@ -3,6 +3,9 @@
 //! The processor reaches everything else through the [`Bus`] trait, so it can
 //! be tested against a plain array of bytes.
 
+use std::error::Error;
+use std::fmt;
+
 /// The processor's view of the rest of the machine (REQ-CORE-004).
 pub trait Bus {
     /// Reads the byte at `address` (REQ-CORE-004, REQ-CORE-007).
@@ -122,7 +125,55 @@ impl Cpu {
         self.pc = bus.read_word(RESET_VECTOR);
         RESET_CYCLES
     }
+
+    /// Executes one instruction and returns the cycles it took
+    /// (REQ-CORE-001, REQ-CORE-002).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CpuError::UnsupportedOpcode`] if the opcode is not supported.
+    /// The program counter then still points at that opcode (REQ-CORE-012).
+    pub fn step(&mut self, bus: &mut impl Bus) -> Result<u32, CpuError> {
+        let address = self.pc;
+        let opcode = bus.read(address);
+        self.pc = address.wrapping_add(1);
+
+        let cycles = match opcode {
+            // NOP
+            0xEA => 2,
+            _ => {
+                self.pc = address;
+                return Err(CpuError::UnsupportedOpcode { opcode, address });
+            }
+        };
+        Ok(cycles)
+    }
 }
+
+/// The reason the processor could not continue (REQ-CORE-012).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuError {
+    /// The emulator does not support this opcode.
+    UnsupportedOpcode {
+        /// The opcode that was fetched.
+        opcode: u8,
+        /// The address it was fetched from.
+        address: u16,
+    },
+}
+
+impl fmt::Display for CpuError {
+    /// Describes the fault with its opcode and address (REQ-CORE-012).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedOpcode { opcode, address } => {
+                write!(f, "unsupported opcode ${opcode:02X} at ${address:04X}")
+            }
+        }
+    }
+}
+
+impl Error for CpuError {}
 
 #[cfg(test)]
 mod tests {
@@ -187,5 +238,34 @@ mod tests {
             cpu.reset(&mut FlatBus(vec![0; 0x1_0000]));
             assert_eq!(cpu.status.decimal, expected);
         }
+    }
+
+    /// Returns a processor about to run `program` from `$0300`, and its bus
+    /// (REQ-MAINT-002).
+    fn prepare(program: &[u8]) -> (Cpu, FlatBus) {
+        let mut bus = FlatBus(vec![0; 0x1_0000]);
+        bus.0[0x0300..0x0300 + program.len()].copy_from_slice(program);
+        let mut cpu = Cpu::new(CpuVariant::Nmos6502);
+        cpu.pc = 0x0300;
+        (cpu, bus)
+    }
+
+    /// Checks that NOP only moves the program counter (REQ-CORE-001,
+    /// REQ-CORE-002).
+    #[test]
+    fn nop_takes_two_cycles() {
+        let (mut cpu, mut bus) = prepare(&[0xEA]);
+        assert_eq!(cpu.step(&mut bus), Ok(2));
+        assert_eq!(cpu.pc, 0x0301);
+    }
+
+    /// Checks that an unsupported opcode is reported and not skipped
+    /// (REQ-CORE-012).
+    #[test]
+    fn unsupported_opcode_stops_the_processor() {
+        let (mut cpu, mut bus) = prepare(&[0x02]);
+        let error = cpu.step(&mut bus).unwrap_err();
+        assert_eq!(error.to_string(), "unsupported opcode $02 at $0300");
+        assert_eq!(cpu.pc, 0x0300);
     }
 }
