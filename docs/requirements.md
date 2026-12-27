@@ -34,7 +34,7 @@ Status: implemented.
 
 ### REQ-CORE-005: System ROM
 
-The host shall supply the system ROM as bytes. The core shall reject an image of the wrong size with a clear error and shall never look for files itself.
+The host shall supply the system ROM as bytes. The core shall accept the 12K ROMs of the Apple II and II Plus and the 16K ROMs of the Apple IIe, work out the model from the ROM's contents, and configure the machine for it. It shall reject an image of any other size with a clear error and shall never look for files itself.
 
 Status: implemented.
 
@@ -80,6 +80,18 @@ If the processor meets an opcode the emulator does not support, the core shall s
 
 Status: implemented.
 
+### REQ-CORE-013: ROM BASIC
+
+With a suitable ROM and no disk, the machine shall start to a working BASIC prompt. Applesoft shall start by itself on the II Plus and IIe. On the original Apple II, whose ROM starts in the system monitor, Integer BASIC shall start with Control+B as it does on the hardware.
+
+Status: planned.
+
+### REQ-CORE-014: Floating bus
+
+Reading an address that no device answers shall return the byte that the video circuit is fetching at that moment. Some programs use this to follow the picture as it is drawn.
+
+Status: planned.
+
 ## Video
 
 ### REQ-VIDEO-001: Framebuffer
@@ -99,6 +111,18 @@ Status: implemented.
 The core shall draw 40 column text, lo-res, hi-res and mixed modes from display memory, followed by 80 column text and the double resolution modes of the Apple IIe.
 
 Status: partial. Text, lo-res, hi-res and mixed modes work, using a character set drawn for this project. The Apple IIe modes are missing, and changes made partway down the screen are not shown.
+
+### REQ-VIDEO-004: Drawing in step with the processor
+
+Each line of the picture shall be drawn when the machine reaches it, so that a program which changes the display partway down the screen gets the picture it expects. On the Apple IIe, a program shall be able to tell from `$C019` whether the screen is being drawn.
+
+Status: planned.
+
+### REQ-VIDEO-005: Monitor types
+
+The core shall be able to draw for a colour monitor and for white, green and amber monochrome monitors. A monochrome picture shall show the individual dots of the video signal without colour effects.
+
+Status: planned.
 
 ## Disk
 
