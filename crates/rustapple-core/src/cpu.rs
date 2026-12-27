@@ -10,6 +10,7 @@ use std::error::Error;
 use std::fmt;
 
 use addressing::{Access, Mode};
+use arithmetic::Shift;
 
 /// The processor's view of the rest of the machine (REQ-CORE-004).
 pub trait Bus {
@@ -354,6 +355,40 @@ impl Cpu {
             0xF9 => self.sbc(bus, Mode::AbsoluteY),
             0xE1 => self.sbc(bus, Mode::IndexedIndirect),
             0xF1 => self.sbc(bus, Mode::IndirectIndexed),
+            // ASL
+            0x0A => self.shift_a(Shift::Asl),
+            0x06 => self.shift(bus, Mode::ZeroPage, Shift::Asl),
+            0x16 => self.shift(bus, Mode::ZeroPageX, Shift::Asl),
+            0x0E => self.shift(bus, Mode::Absolute, Shift::Asl),
+            0x1E => self.shift(bus, Mode::AbsoluteX, Shift::Asl),
+            // LSR
+            0x4A => self.shift_a(Shift::Lsr),
+            0x46 => self.shift(bus, Mode::ZeroPage, Shift::Lsr),
+            0x56 => self.shift(bus, Mode::ZeroPageX, Shift::Lsr),
+            0x4E => self.shift(bus, Mode::Absolute, Shift::Lsr),
+            0x5E => self.shift(bus, Mode::AbsoluteX, Shift::Lsr),
+            // ROL
+            0x2A => self.shift_a(Shift::Rol),
+            0x26 => self.shift(bus, Mode::ZeroPage, Shift::Rol),
+            0x36 => self.shift(bus, Mode::ZeroPageX, Shift::Rol),
+            0x2E => self.shift(bus, Mode::Absolute, Shift::Rol),
+            0x3E => self.shift(bus, Mode::AbsoluteX, Shift::Rol),
+            // ROR
+            0x6A => self.shift_a(Shift::Ror),
+            0x66 => self.shift(bus, Mode::ZeroPage, Shift::Ror),
+            0x76 => self.shift(bus, Mode::ZeroPageX, Shift::Ror),
+            0x6E => self.shift(bus, Mode::Absolute, Shift::Ror),
+            0x7E => self.shift(bus, Mode::AbsoluteX, Shift::Ror),
+            // INC
+            0xE6 => self.add_to_memory(bus, Mode::ZeroPage, 1),
+            0xF6 => self.add_to_memory(bus, Mode::ZeroPageX, 1),
+            0xEE => self.add_to_memory(bus, Mode::Absolute, 1),
+            0xFE => self.add_to_memory(bus, Mode::AbsoluteX, 1),
+            // DEC
+            0xC6 => self.add_to_memory(bus, Mode::ZeroPage, 0xFF),
+            0xD6 => self.add_to_memory(bus, Mode::ZeroPageX, 0xFF),
+            0xCE => self.add_to_memory(bus, Mode::Absolute, 0xFF),
+            0xDE => self.add_to_memory(bus, Mode::AbsoluteX, 0xFF),
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });

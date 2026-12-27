@@ -1,7 +1,20 @@
 //! Instructions that calculate with A or with memory.
 
-use super::addressing::Mode;
+use super::addressing::{Access, Mode};
 use super::{Bus, Cpu};
+
+/// The four instructions that move bits sideways (REQ-CORE-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shift {
+    /// Left, bringing in zero.
+    Asl,
+    /// Right, bringing in zero.
+    Lsr,
+    /// Left, bringing in carry.
+    Rol,
+    /// Right, bringing in carry.
+    Ror,
+}
 
 impl Cpu {
     /// Combines A with memory using OR (REQ-CORE-001).
@@ -154,6 +167,77 @@ impl Cpu {
         self.status.negative = nmos_negative;
         0
     }
+
+    /// Shifts a value by one bit and sets the flags (REQ-CORE-001).
+    ///
+    /// The bit that falls out goes to carry.
+    fn shift_value(&mut self, value: u8, shift: Shift) -> u8 {
+        let carry = u8::from(self.status.carry);
+        let (result, out) = match shift {
+            Shift::Asl => (value << 1, value & 0x80),
+            Shift::Rol => (value << 1 | carry, value & 0x80),
+            Shift::Lsr => (value >> 1, value & 0x01),
+            Shift::Ror => (value >> 1 | carry << 7, value & 0x01),
+        };
+        self.status.carry = out != 0;
+        self.status.set_zero_negative(result);
+        result
+    }
+
+    /// Shifts A (REQ-CORE-001).
+    pub(super) fn shift_a(&mut self, shift: Shift) -> u32 {
+        self.a = self.shift_value(self.a, shift);
+        2
+    }
+
+    /// Shifts a byte in memory (REQ-CORE-001, REQ-CORE-002).
+    pub(super) fn shift(&mut self, bus: &mut impl Bus, mode: Mode, shift: Shift) -> u32 {
+        // The 65C02 saves a cycle on indexed shifts that stay on one page, but
+        // not on INC and DEC.
+        let access = if self.is_cmos() {
+            Access::Read
+        } else {
+            Access::Write
+        };
+        self.modify(bus, mode, access, |cpu, value| {
+            cpu.shift_value(value, shift)
+        })
+    }
+
+    /// Adds a constant to a byte in memory: INC with 1 and DEC with `$FF`
+    /// (REQ-CORE-001).
+    pub(super) fn add_to_memory(&mut self, bus: &mut impl Bus, mode: Mode, amount: u8) -> u32 {
+        self.modify(bus, mode, Access::Write, |cpu, value| {
+            let result = value.wrapping_add(amount);
+            cpu.status.set_zero_negative(result);
+            result
+        })
+    }
+
+    /// Reads a byte, changes it and writes it back (REQ-CORE-001,
+    /// REQ-CORE-002).
+    ///
+    /// The chip uses the bus while it calculates. The NMOS version writes the
+    /// old value back first, and the 65C02 reads it a second time. Devices see
+    /// that extra access.
+    fn modify(
+        &mut self,
+        bus: &mut impl Bus,
+        mode: Mode,
+        access: Access,
+        change: impl FnOnce(&mut Self, u8) -> u8,
+    ) -> u32 {
+        let (address, cycles) = self.operand(bus, mode, access);
+        let old = bus.read(address);
+        if self.is_cmos() {
+            bus.read(address);
+        } else {
+            bus.write(address, old);
+        }
+        let new = change(self, old);
+        bus.write(address, new);
+        cycles + 2
+    }
 }
 
 #[cfg(test)]
@@ -251,6 +335,36 @@ mod tests {
                     assert_eq!(cpu.status.carry, left >= right);
                 }
             }
+        }
+    }
+
+    /// Checks the result and carry of each shift (REQ-CORE-001).
+    #[test]
+    fn shifts_move_bits_through_carry() {
+        // The input is $81 with carry set.
+        for (opcode, result) in [(0x0A, 0x02), (0x2A, 0x03), (0x4A, 0x40), (0x6A, 0xC0)] {
+            let (mut cpu, mut bus) = prepare(&[opcode]);
+            cpu.a = 0x81;
+            cpu.status.carry = true;
+            assert_eq!(cpu.step(&mut bus), Ok(2));
+            assert_eq!(cpu.a, result);
+            assert!(cpu.status.carry);
+        }
+    }
+
+    /// Checks the timing of indexed changes on both chips (REQ-CORE-002).
+    #[test]
+    fn indexed_changes_take_the_right_time() {
+        for (variant, opcode, cycles) in [
+            (CpuVariant::Nmos6502, 0x1E, 7),
+            (CpuVariant::Cmos65C02, 0x1E, 6),
+            (CpuVariant::Cmos65C02, 0xFE, 7),
+        ] {
+            let (mut cpu, mut bus) = prepare(&[opcode, 0x00, 0x20]);
+            cpu.variant = variant;
+            bus.0[0x2000] = 0x01;
+            assert_eq!(cpu.step(&mut bus), Ok(cycles));
+            assert_eq!(bus.0[0x2000], 0x02);
         }
     }
 }
