@@ -3,8 +3,12 @@
 //! The processor reaches everything else through the [`Bus`] trait, so it can
 //! be tested against a plain array of bytes.
 
+mod addressing;
+
 use std::error::Error;
 use std::fmt;
+
+use addressing::{Access, Mode};
 
 /// The processor's view of the rest of the machine (REQ-CORE-004).
 pub trait Bus {
@@ -140,29 +144,42 @@ impl Cpu {
         let cycles = match opcode {
             // NOP
             0xEA => 2,
-            // LDA and LDX with an immediate operand
-            0xA9 => {
-                self.a = self.fetch_byte(bus);
-                self.status.set_zero_negative(self.a);
-                2
-            }
-            0xA2 => {
-                self.x = self.fetch_byte(bus);
-                self.status.set_zero_negative(self.x);
-                2
-            }
-            // LDA and STA with an absolute address
-            0xAD => {
-                let source = self.fetch_word(bus);
-                self.a = bus.read(source);
-                self.status.set_zero_negative(self.a);
-                4
-            }
-            0x8D => {
-                let target = self.fetch_word(bus);
-                bus.write(target, self.a);
-                4
-            }
+            // LDA
+            0xA9 => self.lda(bus, Mode::Immediate),
+            0xA5 => self.lda(bus, Mode::ZeroPage),
+            0xB5 => self.lda(bus, Mode::ZeroPageX),
+            0xAD => self.lda(bus, Mode::Absolute),
+            0xBD => self.lda(bus, Mode::AbsoluteX),
+            0xB9 => self.lda(bus, Mode::AbsoluteY),
+            0xA1 => self.lda(bus, Mode::IndexedIndirect),
+            0xB1 => self.lda(bus, Mode::IndirectIndexed),
+            // LDX
+            0xA2 => self.ldx(bus, Mode::Immediate),
+            0xA6 => self.ldx(bus, Mode::ZeroPage),
+            0xB6 => self.ldx(bus, Mode::ZeroPageY),
+            0xAE => self.ldx(bus, Mode::Absolute),
+            0xBE => self.ldx(bus, Mode::AbsoluteY),
+            // LDY
+            0xA0 => self.ldy(bus, Mode::Immediate),
+            0xA4 => self.ldy(bus, Mode::ZeroPage),
+            0xB4 => self.ldy(bus, Mode::ZeroPageX),
+            0xAC => self.ldy(bus, Mode::Absolute),
+            0xBC => self.ldy(bus, Mode::AbsoluteX),
+            // STA
+            0x85 => self.store(bus, Mode::ZeroPage, self.a),
+            0x95 => self.store(bus, Mode::ZeroPageX, self.a),
+            0x8D => self.store(bus, Mode::Absolute, self.a),
+            0x9D => self.store(bus, Mode::AbsoluteX, self.a),
+            0x99 => self.store(bus, Mode::AbsoluteY, self.a),
+            0x81 => self.store(bus, Mode::IndexedIndirect, self.a),
+            0x91 => self.store(bus, Mode::IndirectIndexed, self.a),
+            // STX and STY
+            0x86 => self.store(bus, Mode::ZeroPage, self.x),
+            0x96 => self.store(bus, Mode::ZeroPageY, self.x),
+            0x8E => self.store(bus, Mode::Absolute, self.x),
+            0x84 => self.store(bus, Mode::ZeroPage, self.y),
+            0x94 => self.store(bus, Mode::ZeroPageX, self.y),
+            0x8C => self.store(bus, Mode::Absolute, self.y),
             // INX
             0xE8 => {
                 self.x = self.x.wrapping_add(1);
@@ -213,6 +230,44 @@ impl Cpu {
         self.pc = next.wrapping_add_signed(i16::from(offset));
         let crosses_page = next & 0xFF00 != self.pc & 0xFF00;
         3 + u32::from(crosses_page)
+    }
+
+    /// Reads the operand and returns it with the instruction's cycles
+    /// (REQ-CORE-001, REQ-CORE-002).
+    fn load(&mut self, bus: &mut impl Bus, mode: Mode) -> (u8, u32) {
+        let (address, cycles) = self.operand(bus, mode, Access::Read);
+        (bus.read(address), cycles)
+    }
+
+    /// Writes a register to memory: STA, STX and STY (REQ-CORE-001).
+    fn store(&mut self, bus: &mut impl Bus, mode: Mode, value: u8) -> u32 {
+        let (address, cycles) = self.operand(bus, mode, Access::Write);
+        bus.write(address, value);
+        cycles
+    }
+
+    /// Loads A from memory (REQ-CORE-001).
+    fn lda(&mut self, bus: &mut impl Bus, mode: Mode) -> u32 {
+        let (value, cycles) = self.load(bus, mode);
+        self.a = value;
+        self.status.set_zero_negative(value);
+        cycles
+    }
+
+    /// Loads X from memory (REQ-CORE-001).
+    fn ldx(&mut self, bus: &mut impl Bus, mode: Mode) -> u32 {
+        let (value, cycles) = self.load(bus, mode);
+        self.x = value;
+        self.status.set_zero_negative(value);
+        cycles
+    }
+
+    /// Loads Y from memory (REQ-CORE-001).
+    fn ldy(&mut self, bus: &mut impl Bus, mode: Mode) -> u32 {
+        let (value, cycles) = self.load(bus, mode);
+        self.y = value;
+        self.status.set_zero_negative(value);
+        cycles
     }
 }
 
@@ -396,6 +451,41 @@ mod tests {
             cpu.status.zero = zero;
             assert_eq!(cpu.step(&mut bus), Ok(cycles));
             assert_eq!(cpu.pc, pc);
+        }
+    }
+
+    /// Checks where each indexed mode reads from and what it costs
+    /// (REQ-CORE-001, REQ-CORE-002).
+    #[test]
+    fn indexed_modes_find_their_operand() {
+        // X is 4 and Y is $80. The pointer at $24 holds $20C0.
+        for (program, address, cycles) in [
+            (vec![0xB5, 0xFE], 0x0002, 4),       // zp,X wraps in page zero
+            (vec![0xBD, 0x00, 0x20], 0x2004, 4), // abs,X
+            (vec![0xB9, 0xC0, 0x20], 0x2140, 5), // abs,Y crossing a page
+            (vec![0xA1, 0x20], 0x20C0, 6),       // (zp,X)
+            (vec![0xB1, 0x24], 0x2140, 6),       // (zp),Y crossing a page
+        ] {
+            let (mut cpu, mut bus) = prepare(&program);
+            (cpu.x, cpu.y) = (0x04, 0x80);
+            bus.write(0x0024, 0xC0);
+            bus.write(0x0025, 0x20);
+            bus.write(address, 0x5A);
+            assert_eq!(cpu.step(&mut bus), Ok(cycles));
+            assert_eq!(cpu.a, 0x5A);
+        }
+    }
+
+    /// Checks that an indexed store costs the same with or without a page
+    /// crossing (REQ-CORE-002).
+    #[test]
+    fn indexed_store_has_fixed_timing() {
+        for low in [0x00, 0xFF] {
+            let (mut cpu, mut bus) = prepare(&[0x9D, low, 0x20]);
+            cpu.x = 1;
+            cpu.a = 7;
+            assert_eq!(cpu.step(&mut bus), Ok(5));
+            assert_eq!(bus.read(0x2001 + u16::from(low)), 7);
         }
     }
 }
