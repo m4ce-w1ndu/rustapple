@@ -174,6 +174,8 @@ impl Cpu {
                 self.pc = self.fetch_word(bus);
                 3
             }
+            // BNE
+            0xD0 => self.branch(bus, !self.status.zero),
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -194,6 +196,23 @@ impl Cpu {
         let value = bus.read_word(self.pc);
         self.pc = self.pc.wrapping_add(2);
         value
+    }
+
+    /// Completes a relative branch and returns its cycles (REQ-CORE-001,
+    /// REQ-CORE-002).
+    ///
+    /// A branch costs two cycles, one more if it is taken, and another if the
+    /// target is on a different page from the next instruction.
+    fn branch(&mut self, bus: &mut impl Bus, taken: bool) -> u32 {
+        // The offset is signed, so a branch can go back as well as forward.
+        let offset = self.fetch_byte(bus).cast_signed();
+        if !taken {
+            return 2;
+        }
+        let next = self.pc;
+        self.pc = next.wrapping_add_signed(i16::from(offset));
+        let crosses_page = next & 0xFF00 != self.pc & 0xFF00;
+        3 + u32::from(crosses_page)
     }
 }
 
@@ -360,5 +379,23 @@ mod tests {
         let (mut cpu, mut bus) = prepare(&[0x4C, 0x00, 0xC6]);
         assert_eq!(cpu.step(&mut bus), Ok(3));
         assert_eq!(cpu.pc, 0xC600);
+    }
+
+    /// Checks the target and cycle count of a branch in its three cases
+    /// (REQ-CORE-001, REQ-CORE-002).
+    #[test]
+    fn branch_timing_depends_on_the_target() {
+        // The next instruction is at $0302. An offset of $FD goes back three
+        // bytes, which lands on page two.
+        for (offset, zero, pc, cycles) in [
+            (0x10, true, 0x0302, 2),
+            (0x10, false, 0x0312, 3),
+            (0xFD, false, 0x02FF, 4),
+        ] {
+            let (mut cpu, mut bus) = prepare(&[0xD0, offset]);
+            cpu.status.zero = zero;
+            assert_eq!(cpu.step(&mut bus), Ok(cycles));
+            assert_eq!(cpu.pc, pc);
+        }
     }
 }
