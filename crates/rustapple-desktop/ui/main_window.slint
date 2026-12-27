@@ -16,6 +16,9 @@ export component MainWindow inherits Window {
     callback toggle-pause();
     callback reset();
     callback load-disk();
+    // Called with the text of the key and the state of its modifiers. Returns
+    // whether the machine took the key (REQ-UI-006).
+    callback key-pressed(text: string, control: bool, meta: bool) -> bool;
 
     title: "RustApple II";
     preferred-width: 1160px;
@@ -23,14 +26,32 @@ export component MainWindow inherits Window {
     min-width: 580px;
     min-height: 460px;
 
+    // Typing goes to the machine unless a control has the focus. Clicking a
+    // control moves the focus there, so each handler gives it back.
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            root.key-pressed(event.text, event.modifiers.control, event.modifiers.meta) ? accept : reject
+        }
+    }
+
     VerticalBox {
         ControlBar {
             vertical-stretch: 0;
             running: root.running;
             can-run: root.can-run;
-            toggle-pause => { root.toggle-pause(); }
-            reset => { root.reset(); }
-            load-disk => { root.load-disk(); }
+            toggle-pause => {
+                root.toggle-pause();
+                keys.focus();
+            }
+            reset => {
+                root.reset();
+                keys.focus();
+            }
+            load-disk => {
+                root.load-disk();
+                keys.focus();
+            }
         }
 
         Display {

@@ -9,7 +9,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use crate::audio::SilentAudio;
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
-use crate::keyboard::KeyQueue;
+use crate::keyboard::{KeyQueue, translate};
 use crate::pacer::FramePacer;
 
 /// The code Slint generates from the files in `ui`.
@@ -89,6 +89,32 @@ impl Session {
         window.set_status("Loading disks is not available yet.".into());
     }
 
+    /// Passes a key press to the machine and says whether it was used
+    /// (REQ-UI-006).
+    ///
+    /// On macOS, Slint reports the Command key as `control` and the Control
+    /// key as `meta`. Combinations with the system's own shortcut key are left
+    /// alone, so that shortcuts such as Command+Q keep working.
+    fn press_key(&mut self, text: &str, control: bool, meta: bool) -> bool {
+        let (control, system) = if cfg!(target_os = "macos") {
+            (meta, control)
+        } else {
+            (control, meta)
+        };
+        // Keys typed while the machine is stopped would all arrive at once
+        // when it continues.
+        if system || self.emulator.state() != RunState::Running {
+            return false;
+        }
+        match translate(text, control) {
+            Some(code) => {
+                self.keys.push(code);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Updates the controls and the status line to match the machine
     /// (REQ-UI-003, REQ-UI-005).
     fn show_state(&self, window: &MainWindow) {
@@ -134,6 +160,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
     window.on_load_disk(with_session(&window, &session, Session::load_disk));
+    window.on_key_pressed({
+        let session = Rc::clone(&session);
+        move |text, control, meta| session.borrow_mut().press_key(&text, control, meta)
+    });
 
     // The timer stops when it is dropped, so it has to outlive the event loop.
     let timer = Timer::default();
