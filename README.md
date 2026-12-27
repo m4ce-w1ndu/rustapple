@@ -9,9 +9,11 @@ It emulates an Apple II Plus with 64K of memory, a Disk II controller with two d
 You need Rust 1.95 or later. On Linux, you also need the development files for ALSA, fontconfig and xkbcommon.
 
 ```sh
-cargo run -p rustapple-desktop
+cargo run --release -p rustapple-desktop
 cargo test --workspace
 ```
+
+A debug build works too, but uses several times as much processor time.
 
 ## Running
 

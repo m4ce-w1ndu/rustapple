@@ -16,8 +16,3 @@ publish = false
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "deny"
-
-# The core runs a million cycles a second and draws every pixel itself, which
-# is slow without optimisation. This keeps `cargo run` comfortable to use.
-[profile.dev.package.rustapple-core]
-opt-level = 2
