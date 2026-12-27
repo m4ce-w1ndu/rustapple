@@ -8,6 +8,7 @@ pub mod bus;
 pub mod cpu;
 pub mod disk;
 pub mod display;
+pub mod host;
 pub mod input;
 pub mod memory;
 pub mod speaker;
