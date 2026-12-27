@@ -12,6 +12,7 @@ pub mod banking;
 pub mod bus;
 pub mod cpu;
 pub mod diagnostic;
+pub mod disassembler;
 pub mod disk;
 pub mod display;
 mod font;
