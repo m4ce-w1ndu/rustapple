@@ -15,10 +15,6 @@ rustapple-core = { path = "../rustapple-core" }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 
-# Slint needs the name of an installed font. Only Linux has no fixed one.
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-fontdb = "0.24"
-
 # The default features also select Slint's Qt backend when Qt is installed. The
 # winit backend behaves the same on Linux, Windows and macOS (REQ-PLAT-002).
 [dependencies.slint]

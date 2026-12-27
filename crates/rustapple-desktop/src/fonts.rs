@@ -10,20 +10,18 @@ pub fn code_font() -> String {
 /// Returns the name of an installed font in which all characters are equally
 /// wide (REQ-UI-016).
 ///
-/// Every Linux system has different fonts, so the user's own choice for
-/// "monospace" is looked up. Without any such font the name is empty, and Slint
-/// uses the font of the rest of the window.
+/// Every Linux system has different fonts, so Fontconfig is asked for the
+/// user's choice for "monospace". Its command is far quicker than reading all
+/// font files. Without an answer a very common font is tried, and if that is
+/// missing too, Slint uses the font of the rest of the window.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn code_font() -> String {
-    let mut fonts = fontdb::Database::new();
-    fonts.load_system_fonts();
-    let query = fontdb::Query {
-        families: &[fontdb::Family::Monospace],
-        ..fontdb::Query::default()
-    };
-    let chosen = fonts.query(&query).and_then(|id| fonts.face(id));
-    chosen
-        .or_else(|| fonts.faces().find(|face| face.monospaced))
-        .and_then(|face| face.families.first())
-        .map_or_else(String::new, |(name, _)| name.clone())
+    std::process::Command::new("fc-match")
+        .args(["--format", "%{family[0]}", "monospace"])
+        .output()
+        .ok()
+        .filter(|answer| answer.status.success())
+        .and_then(|answer| String::from_utf8(answer.stdout).ok())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "DejaVu Sans Mono".to_owned())
 }
