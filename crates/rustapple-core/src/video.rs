@@ -185,10 +185,15 @@ impl Screen<'_> {
             } else {
                 self.text_line(y)
             }
-        } else if self.switches.hires {
-            self.hires_line(y)
         } else {
-            self.lores_line(y)
+            // Double resolution needs both switches to be on.
+            let double = self.switches.columns_80 && self.switches.double_resolution;
+            match (self.switches.hires, double) {
+                (true, false) => self.hires_line(y),
+                (true, true) => self.double_hires_line(y),
+                (false, false) => self.lores_line(y),
+                (false, true) => self.double_lores_line(y),
+            }
         };
         for x in 0..FRAME_WIDTH {
             frame.set_pixel(x, y, line.pixel(x, self.monitor));
@@ -312,6 +317,52 @@ impl Screen<'_> {
         }
         Line { dots, colours }
     }
+
+    /// Draws a line of double lo-res blocks, 80 across (REQ-VIDEO-003).
+    fn double_lores_line(&self, y: usize) -> Line {
+        let bytes = self.fetch_both(text_row_address(self.switches.page2, y / CELL_HEIGHT));
+        let mut colours = [BLACK; FRAME_WIDTH];
+        for (column, cell) in colours.chunks_mut(CELL_WIDTH).enumerate() {
+            let colour = block_colour(bytes[column], y);
+            // Blocks from the main bank are seven dots further on, which
+            // cancels the shift.
+            cell.fill(if column % 2 == 0 {
+                rotate_colour(colour)
+            } else {
+                colour
+            });
+        }
+        Line::from_colours(colours)
+    }
+
+    /// Draws a double hi-res line (REQ-VIDEO-003).
+    ///
+    /// All 560 dots are independent. A colour monitor sees each group of four
+    /// as one of the sixteen lo-res colours.
+    fn double_hires_line(&self, y: usize) -> Line {
+        let bytes = self.fetch_both(hires_line_address(self.switches.page2, y));
+        // Bit 7 has no meaning in this mode.
+        let dots: [bool; FRAME_WIDTH] =
+            std::array::from_fn(|x| bytes[x / CELL_WIDTH] >> (x % CELL_WIDTH) & 1 != 0);
+        let mut colours = [BLACK; FRAME_WIDTH];
+        for (group, dots) in colours.chunks_mut(4).zip(dots.chunks(4)) {
+            let bits = dots
+                .iter()
+                .rev()
+                .fold(0, |bits, lit| bits << 1 | usize::from(*lit));
+            group.fill(rotate_colour(bits));
+        }
+        Line { dots, colours }
+    }
+}
+
+/// Moves the bits of a four-bit colour up by one place (REQ-VIDEO-003).
+///
+/// In the double resolution modes the picture starts seven dots earlier than in
+/// the others. A colour depends on where its dots fall relative to the colour
+/// signal, so the same bits give a different colour there.
+fn rotate_colour(colour: usize) -> usize {
+    (colour << 1 | colour >> 3) & 0x0F
 }
 
 /// Returns the lo-res colour of a byte on the given line (REQ-VIDEO-003).
@@ -527,5 +578,34 @@ mod tests {
         let lit = |x: usize| frame.as_bytes()[x * BYTES_PER_PIXEL] != 0;
         assert!((0..7).all(lit));
         assert!(!(7..14).any(lit));
+    }
+
+    /// Checks the bytes that Apple documents for solid magenta in double
+    /// hi-res, and the matching lo-res colours (REQ-VIDEO-003).
+    #[test]
+    fn double_resolution_colours() {
+        let mut memory = empty_memory();
+        for (bank, address, value) in [
+            (Bank::Aux, 0x2000, 0x08),
+            (Bank::Main, 0x2000, 0x11),
+            (Bank::Aux, 0x2001, 0x22),
+            (Bank::Main, 0x2001, 0x44),
+            (Bank::Aux, 0x0400, 0x08),
+            (Bank::Main, 0x0400, 0x01),
+        ] {
+            memory.write(bank, address, value);
+        }
+        let mut frame = FrameBuffer::new();
+        for hires in [true, false] {
+            let switches = DisplaySwitches {
+                text: false,
+                hires,
+                columns_80: true,
+                double_resolution: true,
+                ..DisplaySwitches::default()
+            };
+            draw_all(&mut frame, &memory, switches, false);
+            assert!((0..7).all(|x| colour_at(&frame, x, 0) == 1));
+        }
     }
 }
