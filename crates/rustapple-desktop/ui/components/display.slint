@@ -1,24 +1,36 @@
+import { Theme } from "theme.slint";
+
 // The emulated monitor (REQ-UI-002).
 //
-// The picture is always scaled by a whole number of device pixels, which is
-// why the sizes use phx and not px. Any space left over stays black.
+// All sizes are in device pixels, written phx. Otherwise the picture would not
+// line up with the pixels of a screen that uses scaling.
 export component Display inherits Rectangle {
     in property <image> frame;
+    // Gives every framebuffer pixel the same size, at the cost of a wider
+    // margin and slightly different proportions.
+    in property <bool> integer-scaling;
 
-    // At scale 1 every framebuffer pixel is one device pixel wide and two high.
-    property <int> scale: max(1, floor(min(self.width / 560phx, self.height / 384phx)));
+    property <length> margin: 10px;
+    property <length> available-width: self.width - 2 * self.margin;
+    property <length> available-height: self.height - 2 * self.margin;
 
-    background: black;
+    // At scale 1 a framebuffer pixel is one device pixel wide and two high.
+    property <int> scale: max(1, floor(min(self.available-width / 560phx, self.available-height / 384phx)));
+    // The largest picture with the proportions of a monitor.
+    property <length> fitted-height: floor(min(self.available-height, self.available-width * 3 / 4) / 1phx) * 1phx;
+
+    background: Theme.window;
     clip: true;
 
     Image {
         source: root.frame;
-        width: root.scale * 560phx;
-        height: root.scale * 384phx;
-        // Start on a whole device pixel, or the edges would fall between two.
+        width: root.integer-scaling ? root.scale * 560phx : round(root.fitted-height * 4 / 3 / 1phx) * 1phx;
+        height: root.integer-scaling ? root.scale * 384phx : root.fitted-height;
         x: floor((parent.width - self.width) / 2phx) * 1phx;
         y: floor((parent.height - self.height) / 2phx) * 1phx;
         image-fit: fill;
         image-rendering: pixelated;
+        accessible-role: image;
+        accessible-label: "Apple II display";
     }
 }
