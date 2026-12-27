@@ -118,6 +118,15 @@ impl SystemRom {
         self.model
     }
 
+    /// Reads the Apple IIe firmware at `$C100` to `$CFFF` (REQ-CORE-004).
+    ///
+    /// # Panics
+    ///
+    /// Panics on models without firmware and on addresses outside it.
+    pub fn read_firmware(&self, address: u16) -> u8 {
+        self.image[..self.main_start][usize::from(address) - 0xC000]
+    }
+
     /// Reads the ROM at `$D000` to `$FFFF` (REQ-CORE-004).
     ///
     /// # Panics

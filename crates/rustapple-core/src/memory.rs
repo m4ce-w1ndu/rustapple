@@ -137,6 +137,11 @@ impl Memory {
         }
     }
 
+    /// Returns the system ROM (REQ-CORE-004).
+    pub fn rom(&self) -> &SystemRom {
+        &self.rom
+    }
+
     /// Applies an access to the language card switches at `$C080` to `$C08F`
     /// (REQ-CORE-006, REQ-CORE-007).
     pub fn access_language_card(&mut self, address: u16, is_write: bool) {

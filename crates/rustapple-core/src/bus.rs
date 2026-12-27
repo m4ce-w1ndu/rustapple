@@ -16,6 +16,8 @@ pub struct SystemBus {
     is_iie: bool,
     /// RAM and ROM.
     pub memory: Memory,
+    /// The built-in 80 column firmware has claimed `$C800` to `$CFFF`.
+    firmware_expansion: bool,
     /// The memory switches of the Apple IIe.
     pub banks: BankSwitches,
     /// The display soft switches.
@@ -37,6 +39,7 @@ impl SystemBus {
         Self {
             is_iie: rom.model().is_iie(),
             memory: Memory::new(rom),
+            firmware_expansion: false,
             banks: BankSwitches::default(),
             display: DisplaySwitches::default(),
             keyboard: KeyboardLatch::default(),
@@ -67,6 +70,34 @@ impl SystemBus {
             _ => {}
         }
     }
+
+    /// Reads the range that the ROMs of the cards share (REQ-CORE-004,
+    /// REQ-CORE-006, REQ-DISK-003).
+    ///
+    /// Each slot has one page, from `$C100` for slot 1 to `$C700` for slot 7.
+    /// The 2K from `$C800` belong to whichever card was used last, and an
+    /// access to `$CFFF` frees them. The IIe can put its own firmware over all
+    /// of this, or only over the page of slot 3, where it acts like an 80
+    /// column card.
+    fn read_card_rom(&mut self, address: u16) -> u8 {
+        if self.is_iie {
+            let slot3_firmware = !self.banks.slot3_rom && (0xC300..=0xC3FF).contains(&address);
+            if slot3_firmware {
+                self.firmware_expansion = true;
+            }
+            let expansion_firmware = self.firmware_expansion && address >= 0xC800;
+            if address == 0xCFFF {
+                self.firmware_expansion = false;
+            }
+            if self.banks.internal_rom || slot3_firmware || expansion_firmware {
+                return self.memory.rom().read_firmware(address);
+            }
+        }
+        match address {
+            0xC600..=0xC6FF => self.disk.read_boot_rom(address as u8),
+            _ => 0,
+        }
+    }
 }
 
 impl Bus for SystemBus {
@@ -85,7 +116,7 @@ impl Bus for SystemBus {
                 if self.buttons[button] { 0x80 } else { 0x00 }
             }
             0xC0E0..=0xC0EF => self.disk.access(address),
-            0xC600..=0xC6FF => self.disk.read_boot_rom(address as u8),
+            0xC100..=0xCFFF => self.read_card_rom(address),
             _ => {
                 let bank = self.banks.read_bank(address, self.display);
                 self.memory.read(bank, address)
@@ -183,5 +214,25 @@ mod tests {
             bus.write(0xC003, 0);
             assert_eq!(bus.read(0x1000), 2);
         }
+    }
+
+    /// Checks when the IIe firmware covers the ROMs of the cards
+    /// (REQ-CORE-004, REQ-CORE-006).
+    #[test]
+    fn firmware_replaces_card_roms() {
+        let mut bus = iie_bus();
+        bus.disk.load_boot_rom(&[0x5A; 256]).unwrap();
+        assert_eq!(bus.read(0xC600), 0x5A);
+        assert_ne!(bus.read(0xC800), 0xF1);
+
+        // Using slot 3 brings in the shared area until `$CFFF` is touched.
+        assert_eq!(bus.read(0xC300), 0xF1);
+        assert_eq!(bus.read(0xC800), 0xF1);
+        bus.read(0xCFFF);
+        assert_ne!(bus.read(0xC800), 0xF1);
+
+        bus.write(0xC007, 0);
+        assert_eq!(bus.read(0xC600), 0xF1);
+        assert_eq!(bus.read(0xC800), 0xF1);
     }
 }
