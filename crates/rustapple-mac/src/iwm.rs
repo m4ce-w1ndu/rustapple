@@ -60,7 +60,13 @@ impl Drive {
         self.disk.as_mut()
     }
 
-    /// Returns a disk that the program has ejected (REQ-MAC-012).
+    /// Returns a disk that the program has ejected and that nobody has taken yet
+    /// (REQ-MAC-012).
+    pub fn ejected_mut(&mut self) -> Option<&mut Floppy> {
+        self.ejected.as_mut()
+    }
+
+    /// Takes a disk that the program has ejected (REQ-MAC-012).
     pub fn take_ejected(&mut self) -> Option<Floppy> {
         self.ejected.take()
     }

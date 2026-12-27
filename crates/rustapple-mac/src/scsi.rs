@@ -75,6 +75,8 @@ pub struct HardDisk {
     pub is_protected: bool,
     /// Whether it differs from its file.
     pub is_changed: bool,
+    /// How often it was written to.
+    changes: u64,
 }
 
 impl HardDisk {
@@ -95,7 +97,14 @@ impl HardDisk {
             data,
             is_protected: false,
             is_changed: false,
+            changes: 0,
         })
+    }
+
+    /// Returns how often a program has changed the disk. This shows whether it is
+    /// still being used (REQ-MAC-013, REQ-DISK-004).
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// Returns the file for the disk (REQ-MAC-013).
@@ -139,6 +148,10 @@ pub struct Scsi {
     initiator: u8,
     mode: u8,
     target: u8,
+    /// Whether the controller has passed on a byte from the program and asks for
+    /// the next one. It does that even if the disk wants no more, and the system
+    /// waits for it to be sure that the last byte has arrived.
+    has_sent: bool,
     /// The disk that is connected.
     selected: usize,
     phase: Phase,
@@ -254,6 +267,7 @@ impl Scsi {
             if old != data {
                 old.copy_from_slice(data);
                 disk.is_changed = true;
+                disk.changes += 1;
             }
         }
     }
@@ -411,7 +425,7 @@ impl Scsi {
             4 => self.bus_status(),
             5 => {
                 let mut status = 0;
-                if self.wants_dma() {
+                if self.has_sent || self.wants_dma() {
                     status |= 0x40;
                 }
                 if self.phase_matches() {
@@ -435,6 +449,7 @@ impl Scsi {
             self.output = value;
             if self.wants_dma() {
                 self.finish_byte(value);
+                self.has_sent = true;
             }
             return;
         }
@@ -443,6 +458,7 @@ impl Scsi {
             1 => self.set_initiator(value),
             2 => {
                 self.mode = value;
+                self.has_sent &= value & DMA != 0;
                 self.select();
             }
             3 => self.target = value,
@@ -526,8 +542,10 @@ mod tests {
             assert_ne!(scsi.read(5, false) & 0x40, 0);
             scsi.write(0, true, 0xC3);
         }
-        assert_eq!(scsi.read(5, false) & 0x48, 0);
+        // The phase is over, but the controller still asks for a byte.
+        assert_eq!(scsi.read(5, false) & 0x48, 0x40);
         scsi.write(2, false, 0);
+        assert_eq!(scsi.read(5, false) & 0x40, 0);
         assert_eq!(finish(&mut scsi), GOOD);
         assert!(scsi.disks[0].as_ref().unwrap().is_changed);
 
