@@ -6,4 +6,5 @@
 pub mod app;
 pub mod display;
 pub mod emulator;
+pub mod keyboard;
 pub mod pacer;
