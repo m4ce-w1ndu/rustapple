@@ -8,8 +8,11 @@ use crate::input::KeyboardLatch;
 use crate::memory::Memory;
 use crate::rom::SystemRom;
 use crate::speaker::Speaker;
-use crate::timing::CYCLES_PER_FRAME;
-use crate::video::fetch_address;
+use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
+use crate::video::{FRAME_HEIGHT, fetch_address};
+
+/// Cycles from the start of a frame to the end of its last visible line.
+const VISIBLE_CYCLES: u32 = FRAME_HEIGHT as u32 * CYCLES_PER_LINE;
 
 /// Memory and every device the processor reaches by address
 /// (REQ-CORE-004, REQ-CORE-007).
@@ -124,7 +127,8 @@ impl SystemBus {
         }
     }
 
-    /// Reports the state of an Apple IIe switch in bit 7 (REQ-CORE-007).
+    /// Reports the state of an Apple IIe switch in bit 7 (REQ-CORE-007,
+    /// REQ-VIDEO-004).
     ///
     /// The other bits hold the last key code, which shares the same chip.
     fn read_status(&self, address: u16) -> u8 {
@@ -137,6 +141,8 @@ impl SystemBus {
             0x6 => self.banks.aux_zero_page,
             0x7 => self.banks.slot3_rom,
             0x8 => self.banks.store_80,
+            // This one is off while the beam returns to the top.
+            0x9 => self.frame_cycle < VISIBLE_CYCLES,
             0xA => self.display.text,
             0xB => self.display.mixed,
             0xC => self.display.page2,
@@ -358,5 +364,16 @@ mod tests {
         assert_eq!(bus.read(0xC020), 0xAB);
         bus.advance(1);
         assert_eq!(bus.read(0xC020), 0x00);
+    }
+
+    /// Checks that the IIe can tell when the picture is finished
+    /// (REQ-VIDEO-004).
+    #[test]
+    fn iie_reports_the_vertical_blank() {
+        let mut bus = iie_bus();
+        bus.advance(192 * 65 - 1);
+        assert_eq!(bus.read(0xC019) & 0x80, 0x80);
+        bus.advance(1);
+        assert_eq!(bus.read(0xC019) & 0x80, 0);
     }
 }
