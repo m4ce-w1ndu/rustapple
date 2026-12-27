@@ -1,0 +1,35 @@
+import { Theme } from "theme.slint";
+
+// A thin line between groups of controls (REQ-UI-001).
+export component ToolbarSeparator inherits Rectangle {
+    width: 9px;
+    horizontal-stretch: 0;
+
+    Rectangle {
+        width: 1px;
+        height: 20px;
+        background: Theme.border;
+    }
+}
+
+// The strip that holds the controls (REQ-UI-001, REQ-UI-003).
+export component Toolbar inherits Rectangle {
+    height: 50px;
+    vertical-stretch: 0;
+    background: Theme.surface;
+
+    HorizontalLayout {
+        padding: Theme.spacing;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 4px;
+
+        @children
+    }
+
+    Rectangle {
+        y: parent.height - self.height;
+        height: 1px;
+        background: Theme.border;
+    }
+}

@@ -1,22 +1,26 @@
-import { VerticalBox } from "std-widgets.slint";
-import { ControlBar } from "components/control_bar.slint";
 import { Display } from "components/display.slint";
+import { IconButton } from "components/icon_button.slint";
 import { StatusBar } from "components/status_bar.slint";
+import { Theme } from "components/theme.slint";
+import { Toolbar, ToolbarSeparator } from "components/toolbar.slint";
 
 // The main window of the desktop frontend (REQ-UI-001).
+//
+// The window only arranges components. All decisions are made in Rust, which
+// sets the properties below and answers the callbacks.
 export component MainWindow inherits Window {
     // The picture made by the core (REQ-VIDEO-001).
     in property <image> frame;
-    // The state of the machine, used to label and enable the controls.
+
+    // The state of the machine (REQ-UI-003, REQ-UI-005).
     in property <bool> running;
     in property <bool> can-run: true;
-    // The text of the status line (REQ-UI-005).
     in property <string> status;
 
     callback toggle-pause();
     callback reset();
     callback restart();
-    // The argument is 0 for drive 1 and 1 for drive 2.
+    // Drives are numbered from 0.
     callback load-disk(drive: int);
     callback load-rom();
     // Called with the text of the key and the state of its modifiers. Returns
@@ -24,15 +28,13 @@ export component MainWindow inherits Window {
     callback key-pressed(text: string, control: bool, meta: bool) -> bool;
 
     title: "RustApple II";
-    // Large enough for the display at scale 2, and never too small for scale 1
-    // (REQ-UI-002). The controls and status line need the extra height.
+    background: Theme.window;
     preferred-width: 1160px;
     preferred-height: 900px;
-    min-width: 580px;
+    min-width: 900px;
     min-height: 510px;
 
-    // Typing goes to the machine unless a control has the focus. Clicking a
-    // control moves the focus there, so each handler gives it back.
+    // The toolbar never takes the focus, so all typing goes to the machine.
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(event) => {
@@ -40,30 +42,48 @@ export component MainWindow inherits Window {
         }
     }
 
-    VerticalBox {
-        ControlBar {
-            vertical-stretch: 0;
-            running: root.running;
-            can-run: root.can-run;
-            toggle-pause => {
-                root.toggle-pause();
-                keys.focus();
+    VerticalLayout {
+        Toolbar {
+            IconButton {
+                icon: root.running ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                text: root.running ? "Pause" : "Run";
+                // Keeps the toolbar still when the text changes.
+                min-width: 84px;
+                enabled: root.can-run;
+                clicked => { root.toggle-pause(); }
             }
-            reset => {
-                root.reset();
-                keys.focus();
+
+            IconButton {
+                icon: @image-url("icons/reset.svg");
+                text: "Reset";
+                clicked => { root.reset(); }
             }
-            restart => {
-                root.restart();
-                keys.focus();
+
+            IconButton {
+                icon: @image-url("icons/power.svg");
+                text: "Restart";
+                clicked => { root.restart(); }
             }
-            load-disk(drive) => {
-                root.load-disk(drive);
-                keys.focus();
+
+            ToolbarSeparator { }
+
+            IconButton {
+                icon: @image-url("icons/disk.svg");
+                text: "Disk 1";
+                clicked => { root.load-disk(0); }
             }
-            load-rom => {
-                root.load-rom();
-                keys.focus();
+
+            IconButton {
+                icon: @image-url("icons/disk.svg");
+                text: "Disk 2";
+                clicked => { root.load-disk(1); }
+            }
+
+            IconButton {
+                icon: @image-url("icons/chip.svg");
+                text: "ROM";
+                description: "Load a system ROM or Disk II ROM";
+                clicked => { root.load-rom(); }
             }
         }
 
@@ -73,7 +93,6 @@ export component MainWindow inherits Window {
         }
 
         StatusBar {
-            vertical-stretch: 0;
             message: root.status;
         }
     }

@@ -1,0 +1,60 @@
+import { Theme } from "theme.slint";
+
+// A flat button with an icon and, optionally, a text (REQ-UI-001).
+//
+// It does not take the keyboard focus when clicked, because typing belongs to
+// the emulated machine.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    // Read out by screen readers. Buttons without a text need it.
+    in property <string> description: root.text;
+    in property <bool> enabled: true;
+    in property <bool> checked;
+    callback clicked();
+
+    height: Theme.control-height;
+    min-width: Theme.control-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius;
+    background: !root.enabled ? transparent
+        : touch.pressed ? Theme.pressed
+        : touch.has-hover ? Theme.hover
+        : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: 100ms; }
+
+    accessible-role: button;
+    accessible-label: root.description;
+    accessible-enabled: root.enabled;
+    accessible-checked: root.checked;
+    accessible-action-default => { touch.clicked(); }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: root.text == "" ? 8px : 12px;
+        spacing: 7px;
+        alignment: start;
+
+        Image {
+            source: root.icon;
+            colorize: root.checked ? Theme.accent : Theme.text;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+        }
+
+        if root.text != "": Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.text-size;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
