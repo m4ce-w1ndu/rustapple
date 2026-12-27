@@ -104,7 +104,12 @@ impl Volume {
             range = start..end;
             write_protected = data[LOCK_BYTE] & LOCK_BIT != 0;
         }
-        let blocks = range.len() / BLOCK_SIZE;
+        // Many files hold 65,536 blocks because that is a round number. The last
+        // one has no number that fits in 16 bits, so nothing ever uses it.
+        let blocks = match range.len() / BLOCK_SIZE {
+            count if count == MAX_BLOCKS + 1 => MAX_BLOCKS,
+            count => count,
+        };
         if !range.len().is_multiple_of(BLOCK_SIZE) || !(1..=MAX_BLOCKS).contains(&blocks) {
             return Err(VolumeError::Size(range.len()));
         }
@@ -346,6 +351,7 @@ mod tests {
     #[test]
     fn images_are_checked() {
         assert_eq!(Volume::new(vec![0; 1024]).unwrap().blocks(), 2);
+        assert_eq!(Volume::new(vec![0; 1 << 25]).unwrap().blocks(), 65_535);
         assert_eq!(Volume::new(vec![0; 700]), Err(VolumeError::Size(700)));
         assert_eq!(Volume::new(Vec::new()), Err(VolumeError::Size(0)));
 
