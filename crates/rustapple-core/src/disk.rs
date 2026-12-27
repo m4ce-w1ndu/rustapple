@@ -1,13 +1,32 @@
 //! Disk images and drives.
 
+mod encoding;
+
 use std::error::Error;
 use std::fmt;
+
+use encoding::encode_track;
 
 /// Tracks on a standard 5.25 inch disk.
 const TRACKS: usize = 35;
 
-/// Bytes in one track of a sector image: 16 sectors of 256 bytes.
-const SECTOR_TRACK_SIZE: usize = 16 * 256;
+/// Sectors on each track.
+const SECTORS: usize = 16;
+
+/// Bytes in a sector.
+const SECTOR_SIZE: usize = 256;
+
+/// Bytes in one track of a sector image.
+const SECTOR_TRACK_SIZE: usize = SECTORS * SECTOR_SIZE;
+
+/// Where DOS 3.3 keeps each sector of a track in an image.
+///
+/// Sectors that a program reads in sequence are spread out on the disk, to
+/// give the program time to handle one before the next arrives.
+const DOS_ORDER: [u8; SECTORS] = [0, 7, 14, 6, 13, 5, 12, 4, 11, 3, 10, 2, 9, 1, 8, 15];
+
+/// Where ProDOS keeps each sector of a track in an image.
+const PRODOS_ORDER: [u8; SECTORS] = [0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15];
 
 /// Bytes in one track of a nibble image.
 const NIBBLE_TRACK_SIZE: usize = 6656;
@@ -103,6 +122,23 @@ impl DiskImage {
     pub fn as_bytes(&self) -> &[u8] {
         &self.data
     }
+
+    /// Returns a track as the bytes that pass under the drive head
+    /// (REQ-DISK-001, REQ-DISK-003).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the disk has no such track.
+    pub fn track(&self, track: usize) -> Vec<u8> {
+        assert!(track < TRACKS, "track outside the disk");
+        let size = self.data.len() / TRACKS;
+        let data = &self.data[track * size..(track + 1) * size];
+        match self.format {
+            DiskFormat::DosOrder => encode_track(track as u8, data, &DOS_ORDER),
+            DiskFormat::ProDosOrder => encode_track(track as u8, data, &PRODOS_ORDER),
+            DiskFormat::Nibble => data.to_vec(),
+        }
+    }
 }
 
 /// One disk drive, which may hold a disk (REQ-DISK-002).
@@ -178,5 +214,19 @@ mod tests {
         assert_eq!(drive.disk(), Some(&second));
         assert_eq!(drive.eject(), Some(second));
         assert_eq!(drive.disk(), None);
+    }
+
+    /// Checks that nibble images are used as they are and sector images are
+    /// encoded to a realistic length (REQ-DISK-003).
+    #[test]
+    fn tracks_match_the_format() {
+        let mut data = vec![0xFF; 232_960];
+        data[NIBBLE_TRACK_SIZE] = 0xD5;
+        let nibble = DiskImage::new(DiskFormat::Nibble, data).unwrap();
+        assert_eq!(nibble.track(1)[0], 0xD5);
+
+        // At 300 turns a minute a track has room for about 6,380 disk bytes.
+        let sectors = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
+        assert!((6_200..6_500).contains(&sectors.track(0).len()));
     }
 }
