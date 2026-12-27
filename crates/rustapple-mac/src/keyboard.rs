@@ -8,6 +8,10 @@ const BYTE_TIME: u32 = 2_500;
 /// How long the keyboard waits for a key before it answers that there is none.
 const PATIENCE: u32 = 195_000;
 
+/// What the keyboard sends before the code of an arrow key or a key of the
+/// number pad.
+const PAD_PREFIX: u8 = 0x79;
+
 /// The answer if no key has changed.
 const NO_KEY: u8 = 0x7B;
 
@@ -52,9 +56,14 @@ pub struct Keyboard {
 impl Keyboard {
     /// Notes that a key went down or up (REQ-MAC-008).
     ///
-    /// `code` is the number of the key on the Macintosh, from 0 to 127.
+    /// `code` is the number of the key on the Macintosh, from 0 to 127. The
+    /// arrow keys and the number pad begin at 64. They came later and share the
+    /// other codes, so a prefix tells them apart.
     pub fn change_key(&mut self, code: u8, is_down: bool) {
         let direction = if is_down { 0 } else { 0x80 };
+        if code & 0x40 != 0 {
+            self.keys.push_back(PAD_PREFIX);
+        }
         // Bit 0 is always set on the cable.
         self.keys.push_back(direction | (code << 1 | 1) & 0x7F);
     }
@@ -124,5 +133,14 @@ mod tests {
         assert_eq!(keyboard.advance(BYTE_TIME, true), Some(Event::Taken));
         assert_eq!(keyboard.advance(PATIENCE - 1, true), None);
         assert_eq!(keyboard.advance(1, true), Some(Event::Sent(NO_KEY)));
+    }
+
+    /// Checks that an arrow key is sent with its prefix (REQ-MAC-008).
+    #[test]
+    fn arrow_keys_have_a_prefix() {
+        let mut keyboard = Keyboard::default();
+        keyboard.change_key(0x46, true);
+        keyboard.change_key(0x46, false);
+        assert_eq!(keyboard.keys, [0x79, 0x0D, 0x79, 0x8D]);
     }
 }
