@@ -8,6 +8,7 @@
 // (REQ-MAINT-003).
 #![forbid(unsafe_code)]
 
+pub mod adb;
 pub mod bus;
 pub mod clock;
 pub mod cpu;
