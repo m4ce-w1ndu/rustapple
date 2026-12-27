@@ -100,6 +100,9 @@ pub enum CpuVariant {
 /// Address of the vector that holds the first instruction's address.
 const RESET_VECTOR: u16 = 0xFFFC;
 
+/// Address of the vector used by BRK and maskable interrupts.
+const INTERRUPT_VECTOR: u16 = 0xFFFE;
+
 /// Start of the page that holds the stack.
 const STACK_PAGE: u16 = 0x0100;
 
@@ -268,6 +271,19 @@ impl Cpu {
                 self.status = Status::from_byte(self.pull(bus));
                 4
             }
+            // JMP through a pointer, JSR, RTS, BRK and RTI
+            0x6C => self.jmp_indirect(bus),
+            0x20 => self.jsr(bus),
+            0x60 => {
+                self.pc = self.pull_word(bus).wrapping_add(1);
+                6
+            }
+            0x00 => self.brk(bus),
+            0x40 => {
+                self.status = Status::from_byte(self.pull(bus));
+                self.pc = self.pull_word(bus);
+                6
+            }
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -379,6 +395,61 @@ impl Cpu {
     fn pull(&mut self, bus: &mut impl Bus) -> u8 {
         self.sp = self.sp.wrapping_add(1);
         bus.read(STACK_PAGE | u16::from(self.sp))
+    }
+
+    /// Pushes a 16-bit value, high byte first (REQ-CORE-001).
+    fn push_word(&mut self, bus: &mut impl Bus, value: u16) {
+        let [low, high] = value.to_le_bytes();
+        self.push(bus, high);
+        self.push(bus, low);
+    }
+
+    /// Pulls a 16-bit value, low byte first (REQ-CORE-001).
+    fn pull_word(&mut self, bus: &mut impl Bus) -> u16 {
+        let low = self.pull(bus);
+        let high = self.pull(bus);
+        u16::from_le_bytes([low, high])
+    }
+
+    /// Calls a subroutine: JSR (REQ-CORE-001).
+    ///
+    /// The address pushed is that of the instruction's last byte, one less
+    /// than where execution will continue. RTS makes up for it.
+    fn jsr(&mut self, bus: &mut impl Bus) -> u32 {
+        let target = self.fetch_word(bus);
+        self.push_word(bus, self.pc.wrapping_sub(1));
+        self.pc = target;
+        6
+    }
+
+    /// Jumps through a pointer: JMP (abs) (REQ-CORE-001, REQ-CORE-002).
+    ///
+    /// The NMOS chip does not carry into the high byte while reading the
+    /// pointer, so one at `$xxFF` takes its second byte from `$xx00`. The
+    /// 65C02 fixed this and needs one more cycle.
+    fn jmp_indirect(&mut self, bus: &mut impl Bus) -> u32 {
+        let pointer = self.fetch_word(bus);
+        if self.variant == CpuVariant::Cmos65C02 {
+            self.pc = bus.read_word(pointer);
+            return 6;
+        }
+        let second = (pointer & 0xFF00) | (pointer.wrapping_add(1) & 0x00FF);
+        self.pc = u16::from_le_bytes([bus.read(pointer), bus.read(second)]);
+        5
+    }
+
+    /// Runs a software interrupt: BRK (REQ-CORE-001).
+    ///
+    /// BRK skips the byte after it, which programs can use as a parameter.
+    fn brk(&mut self, bus: &mut impl Bus) -> u32 {
+        self.push_word(bus, self.pc.wrapping_add(1));
+        self.push(bus, self.status.to_byte(true));
+        self.status.interrupt_disable = true;
+        if self.variant == CpuVariant::Cmos65C02 {
+            self.status.decimal = false;
+        }
+        self.pc = bus.read_word(INTERRUPT_VECTOR);
+        7
     }
 }
 
@@ -649,5 +720,50 @@ mod tests {
         cpu.status = Status::default();
         assert_eq!(cpu.step(&mut bus), Ok(4));
         assert_eq!(cpu.status, before);
+    }
+
+    /// Checks that a subroutine returns to the next instruction
+    /// (REQ-CORE-001, REQ-CORE-002).
+    #[test]
+    fn subroutine_returns_after_the_call() {
+        let (mut cpu, mut bus) = prepare(&[0x20, 0x00, 0x20]);
+        bus.write(0x2000, 0x60);
+        cpu.sp = 0xFF;
+        assert_eq!(cpu.step(&mut bus), Ok(6));
+        assert_eq!(cpu.pc, 0x2000);
+        assert_eq!(cpu.step(&mut bus), Ok(6));
+        assert_eq!((cpu.pc, cpu.sp), (0x0303, 0xFF));
+    }
+
+    /// Checks the page wrap of indirect jumps on both chips (REQ-CORE-001).
+    #[test]
+    fn indirect_jump_wraps_on_nmos_only() {
+        for (variant, target) in [
+            (CpuVariant::Nmos6502, 0x1234),
+            (CpuVariant::Cmos65C02, 0x5634),
+        ] {
+            let (mut cpu, mut bus) = prepare(&[0x6C, 0xFF, 0x20]);
+            cpu.variant = variant;
+            bus.write(0x20FF, 0x34);
+            bus.write(0x2000, 0x12);
+            bus.write(0x2100, 0x56);
+            cpu.step(&mut bus).unwrap();
+            assert_eq!(cpu.pc, target);
+        }
+    }
+
+    /// Checks that RTI undoes BRK and lands past the parameter byte
+    /// (REQ-CORE-001).
+    #[test]
+    fn interrupt_round_trip() {
+        let (mut cpu, mut bus) = prepare(&[0x00]);
+        bus.write(0xFFFF, 0x20);
+        bus.write(0x2000, 0x40);
+        cpu.status.carry = true;
+        assert_eq!(cpu.step(&mut bus), Ok(7));
+        assert!(cpu.status.interrupt_disable);
+        assert_eq!(cpu.step(&mut bus), Ok(6));
+        assert_eq!(cpu.pc, 0x0302);
+        assert!(cpu.status.carry && !cpu.status.interrupt_disable);
     }
 }

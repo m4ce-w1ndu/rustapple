@@ -116,6 +116,10 @@ mod tests {
     use rustapple_core::memory::ROM_SIZE;
     use rustapple_core::video::FrameBuffer;
 
+    /// A ROM whose reset vector is `$D2D2`, where the unsupported opcode
+    /// `$D2` waits.
+    const FAULTY_ROM: [u8; ROM_SIZE] = [0xD2; ROM_SIZE];
+
     /// A host that ignores everything except the number of frames shown.
     #[derive(Default)]
     struct FrameCounter(usize);
@@ -166,9 +170,7 @@ mod tests {
     /// (REQ-CORE-012, REQ-UI-005).
     #[test]
     fn fault_is_remembered() {
-        // A ROM of zeros starts at $0000, where RAM holds the unsupported
-        // opcode $00.
-        let mut emulator = Emulator::new(&[0; ROM_SIZE]).unwrap();
+        let mut emulator = Emulator::new(&FAULTY_ROM).unwrap();
         assert_eq!(frames_shown(&mut emulator), 0);
         let fault = emulator.state();
         assert!(matches!(fault, RunState::Faulted(_)));
@@ -180,7 +182,7 @@ mod tests {
     /// (REQ-UI-003).
     #[test]
     fn reset_recovers_from_a_fault() {
-        let mut emulator = Emulator::new(&[0; ROM_SIZE]).unwrap();
+        let mut emulator = Emulator::new(&FAULTY_ROM).unwrap();
         frames_shown(&mut emulator);
         emulator.reset();
         assert_eq!(emulator.state(), RunState::Running);
@@ -194,11 +196,11 @@ mod tests {
     /// (REQ-UI-005).
     #[test]
     fn fault_text_is_helpful() {
-        let mut emulator = Emulator::new(&[0; ROM_SIZE]).unwrap();
+        let mut emulator = Emulator::new(&FAULTY_ROM).unwrap();
         frames_shown(&mut emulator);
         assert_eq!(
             emulator.state().to_string(),
-            "Stopped: unsupported opcode $00 at $0000. Press Reset to start again."
+            "Stopped: unsupported opcode $D2 at $D2D2. Press Reset to start again."
         );
     }
 }
