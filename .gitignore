@@ -1,0 +1,28 @@
+# Cargo build output, which also holds the Rust code generated from .slint files
+/target/
+**/*.rs.bk
+*.pdb
+
+# Slint live preview and editor caches
+.slint/
+*.slint.bak
+
+# IDE and editor files
+.idea/
+.vscode/
+.zed/
+*.iml
+*.swp
+*~
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# ROM and disk images are the user's own and never belong in the repository
+*.rom
+*.dsk
+*.do
+*.po
+*.nib
+*.woz
