@@ -28,6 +28,20 @@ pub enum StartChoice {
     Rom,
 }
 
+/// What happens to the file when a program writes to a disk (REQ-DISK-004,
+/// REQ-UI-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiskChanges {
+    /// The user decides before a disk with changes is taken away.
+    #[default]
+    Ask,
+    /// The file is saved soon after the program has finished writing.
+    Save,
+    /// The disk is write protected, so the program cannot change it.
+    Protect,
+}
+
 /// The models that the built-in ROM can be (REQ-CORE-017, REQ-UI-013).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -82,6 +96,8 @@ pub struct Profile {
     pub floppies: [PathBuf; 2],
     /// The two hard disk volumes.
     pub volumes: [PathBuf; 2],
+    /// What to do when a program writes to a disk.
+    pub disk_changes: DiskChanges,
 }
 
 impl Default for Profile {
@@ -99,6 +115,7 @@ impl Default for Profile {
             disk_rom: PathBuf::new(),
             floppies: Default::default(),
             volumes: Default::default(),
+            disk_changes: DiskChanges::default(),
         }
     }
 }

@@ -489,6 +489,7 @@ fn connect_launcher(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     state.on_select_start(with_launcher(window, session, Launcher::set_start));
     state.on_select_model(with_launcher(window, session, Launcher::set_model));
     state.on_select_memory(with_launcher(window, session, Launcher::set_memory));
+    state.on_select_disk_changes(with_launcher(window, session, Launcher::set_disk_changes));
     state.on_select_disk_slot(with_launcher(window, session, |launcher, slot| {
         launcher.place(CardKind::DiskII, slot);
     }));

@@ -7,7 +7,7 @@ use rustapple_core::slots::{CardKind, SLOT_COUNT};
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::launch::{Launch, Launched, file_name};
-use crate::profile::{ModelChoice, Profile, ProfileStore, StartChoice};
+use crate::profile::{DiskChanges, ModelChoice, Profile, ProfileStore, StartChoice};
 use crate::rom_folder::{DISK_ROM, SYSTEM_ROM};
 use crate::ui::{FileChoice, LauncherState, SlotView};
 
@@ -18,6 +18,9 @@ const STARTS: [StartChoice; 4] = [
     StartChoice::HardDisk,
     StartChoice::Rom,
 ];
+
+/// The rules for changed disks in the order of the choices (REQ-DISK-004).
+const DISK_CHANGES: [DiskChanges; 3] = [DiskChanges::Ask, DiskChanges::Save, DiskChanges::Protect];
 
 /// The files in the order of the list (REQ-UI-013).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +223,15 @@ impl Launcher {
         self.message.clear();
     }
 
+    /// Chooses what happens when a program writes to a disk (REQ-DISK-004,
+    /// REQ-UI-013).
+    pub fn set_disk_changes(&mut self, index: usize) {
+        if let Some(choice) = DISK_CHANGES.get(index) {
+            self.draft.disk_changes = *choice;
+            self.message.clear();
+        }
+    }
+
     /// Creates the machine (REQ-UI-013). If that fails, the reason is shown.
     pub fn start(&mut self, sample_rate: u32) -> Option<Launched> {
         match self.launch().start(sample_rate) {
@@ -348,6 +360,10 @@ impl Launcher {
         state.set_memory_note(memory_note(memory, model.is_iie()).into());
         let files = FileKind::ALL.map(|kind| self.file(kind)).to_vec();
         state.set_files(ModelRc::new(VecModel::from(files)));
+        let changes = DISK_CHANGES
+            .iter()
+            .position(|choice| *choice == self.draft.disk_changes);
+        state.set_disk_changes(position(changes));
         state.set_disk_slot(self.draft.disk_slot as i32);
         state.set_hard_disk_slot(self.draft.hard_disk_slot as i32);
         state.set_slots(ModelRc::new(VecModel::from(self.slots())));

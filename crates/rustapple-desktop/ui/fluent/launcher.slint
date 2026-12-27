@@ -319,6 +319,20 @@ export component Launcher inherits Rectangle {
                             }
                         }
 
+                        if LauncherState.start != 0: SettingRow {
+                            icon: @image-url("../icons/save.svg");
+                            title: "When a program writes to a disk";
+                            note: LauncherState.disk-changes == 0 ? "Ask before the image file is changed"
+                                : LauncherState.disk-changes == 1 ? "Save to the image file by itself"
+                                : "Keep all disks write protected";
+
+                            Segments {
+                                choices: ["Ask", "Save", "Protect"];
+                                current: LauncherState.disk-changes;
+                                selected(index) => { LauncherState.select-disk-changes(index); }
+                            }
+                        }
+
                         SectionTitle { text: "Machine"; }
 
                         if LauncherState.start == 0: SettingRow {

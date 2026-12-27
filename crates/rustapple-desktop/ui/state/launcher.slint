@@ -43,6 +43,9 @@ export global LauncherState {
     in property <string> memory-note;
     in property <[FileChoice]> files;
 
+    // What to do with changes: 0 to ask, 1 to save them, 2 to protect the disks.
+    in property <int> disk-changes;
+
     // Where the two controllers are. Entry 0 stands for not installed.
     in property <[string]> slot-names;
     in-out property <int> disk-slot;
@@ -70,4 +73,5 @@ export global LauncherState {
     callback select-hard-disk-slot(slot: int);
     callback choose-file(index: int);
     callback clear-file(index: int);
+    callback select-disk-changes(index: int);
 }
