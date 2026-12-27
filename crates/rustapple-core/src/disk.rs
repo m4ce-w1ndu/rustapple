@@ -1,5 +1,6 @@
 //! Disk images and drives.
 
+pub mod controller;
 mod encoding;
 
 use std::error::Error;
@@ -181,7 +182,6 @@ impl DiskDrive {
     /// `magnets` has one bit for each of the four magnets. They sit half a
     /// track apart, and the head moves towards one that is next to it. With
     /// magnets on both sides, or none, it stays where it is.
-    #[allow(dead_code)]
     fn step(&mut self, magnets: u8) {
         let is_on = |position: u8| magnets & 1 << (position % 4) != 0;
         let inward = is_on(self.half_track + 1);
@@ -201,7 +201,6 @@ impl DiskDrive {
 
     /// Turns the disk by one byte and returns what is under the head
     /// (REQ-DISK-003).
-    #[allow(dead_code)]
     fn next_byte(&mut self) -> Option<u8> {
         let disk = self.disk.as_ref()?;
         if self.track.is_empty() {
