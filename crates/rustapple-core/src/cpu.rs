@@ -163,6 +163,12 @@ impl Cpu {
                 bus.write(target, self.a);
                 4
             }
+            // INX
+            0xE8 => {
+                self.x = self.x.wrapping_add(1);
+                self.status.set_zero_negative(self.x);
+                2
+            }
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -329,5 +335,16 @@ mod tests {
         assert_eq!(cpu.step(&mut bus), Ok(4));
         assert_eq!(cpu.step(&mut bus), Ok(4));
         assert_eq!(bus.read(0x2001), 0x42);
+    }
+
+    /// Checks that INX wraps from `$FF` to zero and sets the zero flag
+    /// (REQ-CORE-001).
+    #[test]
+    fn inx_wraps() {
+        let (mut cpu, mut bus) = prepare(&[0xE8]);
+        cpu.x = 0xFF;
+        assert_eq!(cpu.step(&mut bus), Ok(2));
+        assert_eq!(cpu.x, 0);
+        assert!(cpu.status.zero);
     }
 }
