@@ -190,7 +190,7 @@ Status: implemented for reading. Raw images and 2IMG files in ProDOS order are a
 
 ### REQ-UI-001: Slint window
 
-The user interface shall be built with Slint. The main window shall show the emulated display, a toolbar and a status bar. The layout shall stay restrained, so that the display remains the centre of attention.
+The user interface shall be built with Slint. The main window shall show the emulated display with a menu, a command bar and a status bar. The layout shall stay restrained, so that the display remains the centre of attention.
 
 Status: implemented.
 
@@ -214,7 +214,7 @@ Status: implemented.
 
 ### REQ-UI-005: Status and errors
 
-The window shall say whether the machine is running, which model it is, how fast it runs, how many frames it shows each second and which disks are inserted. It shall show any fault in words that the user can act on.
+The window shall say whether the machine is running, which model it is, how much memory it has, how fast it runs, how many frames it shows each second and which disks are inserted. It shall show any fault in words that the user can act on.
 
 Status: implemented.
 
@@ -244,7 +244,7 @@ Status: implemented.
 
 ### REQ-UI-010: Loading a ROM
 
-The user shall be able to load a system ROM and a Disk II ROM from files. The program shall also accept ROM and disk image files as command line arguments, so that a file can be opened with it directly, and shall load ROMs from a documented folder when it starts.
+The user shall be able to load a system ROM and a Disk II ROM from files. The program shall also accept ROM and disk image files as command line arguments, so that a file can be opened with it directly, and the launcher shall find ROMs in a documented folder.
 
 Status: implemented. The [ROM guide](roms.md) describes the folder.
 
@@ -264,43 +264,43 @@ Status: implemented. On Wayland the icon appears once the desktop file is instal
 
 The program shall open with a launcher. There the user chooses what to start from, which is the built-in BASIC, a floppy disk, a hard disk or a ROM file, and sets up the machine: its ROM, memory size, cards and disks. The launcher shall say in plain words why a selection cannot be started. The user shall be able to return to it from the emulator.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-014: Profiles
 
 The user shall be able to save the launcher's settings under a name, load them again and delete them. Profiles are kept as readable text files among the user's settings.
 
-Status: planned.
+Status: implemented. They are TOML files in `rustapple-ii/profiles`, next to the ROM folder.
 
 ### REQ-UI-015: Menu and command bar
 
 The emulator view shall have a menu bar that gives access to every action, with keyboard shortcuts, and a command bar for the most frequent ones.
 
-Status: planned.
+Status: implemented. The shortcuts are function keys, because the emulated keyboard needs the letters with Control.
 
 ### REQ-UI-016: Debugger panel
 
 A panel that can be shown or hidden shall offer the functions of REQ-DEBUG-004: run, pause, stepping, breakpoints and a view of the registers and flags.
 
-Status: planned.
+Status: implemented. The panel is one of three in a side drawer, and the registers and flags stay visible in all of them.
 
 ### REQ-UI-017: Memory explorer
 
 A panel shall show memory as hexadecimal numbers and text, with a field to jump to an address, a list of the well-known regions, and a highlight on bytes that have just changed.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-UI-018: Assembly workspace
 
 A panel shall help the user to learn 6502 assembly. It shall show the program around the program counter, offer short explained examples, and assemble the user's own code into the running machine. The user shall be able to go back to the state before the experiment.
 
-Status: planned.
+Status: implemented. An experiment is undone as a whole, back to the state before the first program was loaded.
 
 ### REQ-UI-019: Platform design languages
 
 Each platform shall have the look its users expect: Fluent on desktop systems, Material 3 Expressive on Android and Liquid Glass on iOS. The meaning of the interface, which is its state and its actions, shall be defined once and shared by all of them.
 
-Status: planned.
+Status: partial. The Fluent shell exists. The contract that all shells share is in `ui/state`, and a test keeps it free of anything visible. The shells for Android and iOS are planned, as the [architecture](architecture.md) describes.
 
 ## Debugging
 
