@@ -110,6 +110,12 @@ The core shall include a system ROM written for this project, so that the machin
 
 Status: implemented. Numbers are whole and have 16 bits. There are no string variables or arrays, and programs cannot be saved to disk.
 
+### REQ-CORE-018: Choosing what to start
+
+A real machine starts from the card in the highest slot. The core shall also be able to start from a chosen slot, or to go straight to the prompt although there are cards. Once the machine has started, all cards shall be visible to programs as usual.
+
+Status: implemented.
+
 ## Video
 
 ### REQ-VIDEO-001: Framebuffer

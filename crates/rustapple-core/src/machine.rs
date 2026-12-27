@@ -6,7 +6,7 @@ use crate::debugger::{Debugger, Goal, StopReason};
 use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::memory::MemorySize;
 use crate::rom::{Model, SystemRom};
-use crate::slots::SlotLayout;
+use crate::slots::{SlotLayout, StartFrom};
 use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
 use crate::video::{FRAME_HEIGHT, FrameBuffer, Monitor, Screen, flash_phase};
 
@@ -20,6 +20,8 @@ pub struct MachineConfig {
     pub memory: Option<MemorySize>,
     /// The cards in the slots (REQ-CORE-016).
     pub slots: SlotLayout,
+    /// What to start from (REQ-CORE-018).
+    pub start_from: StartFrom,
 }
 
 impl Default for MachineConfig {
@@ -30,6 +32,7 @@ impl Default for MachineConfig {
             sample_rate: 44_100,
             memory: None,
             slots: SlotLayout::default(),
+            start_from: StartFrom::default(),
         }
     }
 }
@@ -71,12 +74,13 @@ impl Machine {
             Model::AppleIIeEnhanced => CpuVariant::Cmos65C02,
             _ => CpuVariant::Nmos6502,
         };
-        let bus = SystemBus::new(
+        let mut bus = SystemBus::new(
             rom,
             config.memory.unwrap_or(MemorySize::usual(model)),
             config.slots,
             config.sample_rate,
         );
+        bus.start_from = config.start_from;
         let mut machine = Self {
             model,
             cpu: Cpu::new(variant),

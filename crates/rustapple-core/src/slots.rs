@@ -25,6 +25,19 @@ impl fmt::Display for CardKind {
     }
 }
 
+/// What the machine starts from when it is switched on (REQ-CORE-018).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartFrom {
+    /// Whatever the ROM finds first, as on the real machine. It looks from slot
+    /// 7 down to slot 1.
+    #[default]
+    FirstCard,
+    /// The card in this slot, even if there is one in a higher slot.
+    Slot(usize),
+    /// No card, so that the machine goes straight to its prompt.
+    Prompt,
+}
+
 /// Number of slots that can hold any card. They are counted from 1.
 ///
 /// Slot 0 of the older models only takes a language card, which is part of the

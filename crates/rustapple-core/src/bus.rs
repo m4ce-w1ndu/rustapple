@@ -8,7 +8,7 @@ use crate::display::DisplaySwitches;
 use crate::input::{KeyboardLatch, Paddles};
 use crate::memory::{Memory, MemorySize};
 use crate::rom::SystemRom;
-use crate::slots::{CardKind, SlotLayout};
+use crate::slots::{CardKind, SlotLayout, StartFrom};
 use crate::speaker::Speaker;
 use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
 use crate::video::{FRAME_HEIGHT, fetch_address};
@@ -41,6 +41,8 @@ pub struct SystemBus {
     pub speaker: Speaker,
     /// The cards in the slots.
     slots: SlotLayout,
+    /// Which cards the ROM may find while it looks for one to start.
+    pub start_from: StartFrom,
     /// The Disk II controller with its drives. It exists even if no slot holds
     /// it, but nothing can reach it then.
     pub disk: DiskController,
@@ -66,6 +68,7 @@ impl SystemBus {
             speaker: Speaker::new(sample_rate),
             hard_disk: HardDisk::new(slots.slot_of(CardKind::HardDisk).unwrap_or(7)),
             slots,
+            start_from: StartFrom::default(),
             disk: DiskController::default(),
         }
     }
@@ -170,8 +173,11 @@ impl SystemBus {
     }
 
     /// Reads the ROM of the card in a slot, if it has one (REQ-CORE-016,
-    /// REQ-DISK-003, REQ-DISK-005).
+    /// REQ-CORE-018, REQ-DISK-003, REQ-DISK-005).
     fn card_rom(&self, slot: usize, offset: u8) -> Option<u8> {
+        if self.start_from != StartFrom::FirstCard {
+            return None;
+        }
         match self.slots.card(slot) {
             CardKind::DiskII if self.disk.has_boot_rom() => Some(self.disk.read_boot_rom(offset)),
             CardKind::HardDisk => self.hard_disk.read_rom(offset),
@@ -225,9 +231,17 @@ impl SystemBus {
             }
         }
         match address {
-            0xC100..=0xC7FF => self
-                .card_rom(usize::from(address >> 8 & 0x07), address as u8)
-                .unwrap_or_else(|| self.floating_bus()),
+            0xC100..=0xC7FF => {
+                let slot = usize::from(address >> 8 & 0x07);
+                if self.start_from == StartFrom::Slot(slot) {
+                    // The ROM has arrived at the right card. From now on all
+                    // of them are visible, since the system on the disk may
+                    // look for them too.
+                    self.start_from = StartFrom::FirstCard;
+                }
+                self.card_rom(slot, address as u8)
+                    .unwrap_or_else(|| self.floating_bus())
+            }
             _ => self.floating_bus(),
         }
     }
@@ -287,7 +301,11 @@ impl Bus for SystemBus {
     fn read(&mut self, address: u16) -> u8 {
         self.touch(address, false);
         match address {
-            0xC000..=0xC00F => self.keyboard.read(),
+            0xC000..=0xC00F => {
+                // A program that waits for keys has finished looking for cards.
+                self.start_from = StartFrom::FirstCard;
+                self.keyboard.read()
+            }
             0xC011..=0xC01F if self.is_iie => self.read_status(address),
             // A pressed button sets bit 7. Address bit 3 is not decoded, so
             // the buttons appear a second time at $C069 to $C06B.
@@ -545,5 +563,22 @@ mod tests {
         assert!(!bus.poke(0xC050, 1));
         assert!(!bus.poke(0xF000, 1));
         assert!(bus.display.text);
+    }
+
+    /// Checks that only the chosen card can be found until it has been, and
+    /// that reading the keyboard ends the search (REQ-CORE-018).
+    #[test]
+    fn chosen_slot_starts_first() {
+        let mut bus = bus();
+        bus.disk.load_boot_rom(&[0x5A; 256]).unwrap();
+        bus.start_from = StartFrom::Prompt;
+        assert_ne!(bus.read(0xC600), 0x5A);
+        bus.read(0xC000);
+        assert_eq!(bus.read(0xC600), 0x5A);
+
+        bus.start_from = StartFrom::Slot(5);
+        assert_ne!(bus.read(0xC600), 0x5A);
+        bus.read(0xC500);
+        assert_eq!(bus.read(0xC600), 0x5A);
     }
 }
