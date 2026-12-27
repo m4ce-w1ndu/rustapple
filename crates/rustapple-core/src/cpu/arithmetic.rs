@@ -46,10 +46,119 @@ impl Cpu {
         self.status.set_zero_negative(register.wrapping_sub(value));
         cycles
     }
+
+    /// Adds memory and carry to A (REQ-CORE-001, REQ-CORE-002).
+    pub(super) fn adc(&mut self, bus: &mut impl Bus, mode: Mode) -> u32 {
+        let (value, cycles) = self.load(bus, mode);
+        if self.status.decimal {
+            return cycles + self.add_decimal(value);
+        }
+        self.add_binary(value);
+        cycles
+    }
+
+    /// Subtracts memory and borrow from A (REQ-CORE-001, REQ-CORE-002).
+    pub(super) fn sbc(&mut self, bus: &mut impl Bus, mode: Mode) -> u32 {
+        let (value, cycles) = self.load(bus, mode);
+        if self.status.decimal {
+            return cycles + self.subtract_decimal(value);
+        }
+        // In two's complement, subtracting is adding the inverted value plus
+        // one. The carry flag supplies the one when there is no borrow.
+        self.add_binary(!value);
+        cycles
+    }
+
+    /// Adds a value and carry to A in binary and sets all arithmetic flags
+    /// (REQ-CORE-001).
+    fn add_binary(&mut self, value: u8) {
+        let sum = u16::from(self.a) + u16::from(value) + u16::from(self.status.carry);
+        let result = sum as u8;
+        self.status.carry = sum > 0xFF;
+        // Overflow means both inputs had the same sign and the result does not.
+        self.status.overflow = (self.a ^ result) & (value ^ result) & 0x80 != 0;
+        self.set_a(result);
+    }
+
+    /// Adds two decimal numbers and returns the extra cycles (REQ-CORE-001,
+    /// REQ-CORE-002).
+    ///
+    /// The NMOS chip sets its flags at odd moments in the calculation: zero
+    /// from the binary sum, and negative and overflow before the upper digit is
+    /// corrected. The 65C02 spends a cycle to get zero and negative right.
+    fn add_decimal(&mut self, value: u8) -> u32 {
+        let carry = u16::from(self.status.carry);
+        let (a, b) = (u16::from(self.a), u16::from(value));
+
+        let mut low = (a & 0x0F) + (b & 0x0F) + carry;
+        if low > 0x09 {
+            low = ((low + 0x06) & 0x0F) + 0x10;
+        }
+        let mut sum = (a & 0xF0) + (b & 0xF0) + low;
+        let halfway = sum as u8;
+        if sum > 0x9F {
+            sum += 0x60;
+        }
+
+        self.status.overflow = (self.a ^ halfway) & (value ^ halfway) & 0x80 != 0;
+        self.status.carry = sum > 0xFF;
+        let binary = (a + b + carry) as u8;
+        self.finish_decimal(sum as u8, binary == 0, halfway & 0x80 != 0)
+    }
+
+    /// Subtracts two decimal numbers and returns the extra cycles
+    /// (REQ-CORE-001, REQ-CORE-002).
+    ///
+    /// Carry and overflow are the same as in binary on both chips. For digits
+    /// above 9 the chips give different answers, because the 65C02 corrects
+    /// the whole byte and the NMOS chip corrects each digit.
+    fn subtract_decimal(&mut self, value: u8) -> u32 {
+        let borrow = i16::from(!self.status.carry);
+        let (a, b) = (i16::from(self.a), i16::from(value));
+        // This sets carry and overflow. A is replaced below.
+        self.add_binary(!value);
+        let binary = self.status;
+
+        let low = (a & 0x0F) - (b & 0x0F) - borrow;
+        let mut result;
+        if self.is_cmos() {
+            result = a - b - borrow;
+            if result < 0 {
+                result -= 0x60;
+            }
+            if low < 0 {
+                result -= 0x06;
+            }
+        } else {
+            let low = if low < 0 {
+                ((low - 0x06) & 0x0F) - 0x10
+            } else {
+                low
+            };
+            result = (a & 0xF0) - (b & 0xF0) + low;
+            if result < 0 {
+                result -= 0x60;
+            }
+        }
+        self.finish_decimal(result as u8, binary.zero, binary.negative)
+    }
+
+    /// Stores a decimal result, sets zero and negative as the chip does, and
+    /// returns the extra cycles (REQ-CORE-001, REQ-CORE-002).
+    fn finish_decimal(&mut self, result: u8, nmos_zero: bool, nmos_negative: bool) -> u32 {
+        self.set_a(result);
+        if self.is_cmos() {
+            return 1;
+        }
+        self.status.zero = nmos_zero;
+        self.status.negative = nmos_negative;
+        0
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::CpuVariant;
     use super::super::tests::prepare;
 
     /// Checks the three logic operations in sequence (REQ-CORE-001).
@@ -91,6 +200,57 @@ mod tests {
                 (status.carry, status.zero, status.negative),
                 (carry, zero, negative)
             );
+        }
+    }
+
+    /// Checks carry and overflow in binary addition (REQ-CORE-001).
+    #[test]
+    fn binary_addition_flags() {
+        for (a, value, result, carry, overflow) in [
+            (0x50, 0x50, 0xA0, false, true),
+            (0xFF, 0x02, 0x01, true, false),
+            (0x80, 0x80, 0x00, true, true),
+        ] {
+            let (mut cpu, mut bus) = prepare(&[0x69, value]);
+            cpu.a = a;
+            cpu.step(&mut bus).unwrap();
+            assert_eq!(
+                (cpu.a, cpu.status.carry, cpu.status.overflow),
+                (result, carry, overflow)
+            );
+        }
+    }
+
+    /// Checks decimal addition and subtraction of every pair of two-digit
+    /// numbers on both chips (REQ-CORE-001).
+    #[test]
+    fn decimal_arithmetic_is_right_for_all_digits() {
+        /// Converts a number below 100 to decimal digits (REQ-MAINT-002).
+        fn digits(number: u8) -> u8 {
+            (number / 10) << 4 | (number % 10)
+        }
+
+        for variant in [CpuVariant::Nmos6502, CpuVariant::Cmos65C02] {
+            let extra = u32::from(variant == CpuVariant::Cmos65C02);
+            for left in 0..100 {
+                for right in 0..100 {
+                    let (mut cpu, mut bus) = prepare(&[0x69, digits(right), 0xE9, digits(right)]);
+                    cpu.variant = variant;
+                    cpu.status.decimal = true;
+                    cpu.a = digits(left);
+
+                    assert_eq!(cpu.step(&mut bus), Ok(2 + extra));
+                    let sum = left + right;
+                    assert_eq!(cpu.a, digits(sum % 100));
+                    assert_eq!(cpu.status.carry, sum > 99);
+
+                    cpu.a = digits(left);
+                    cpu.status.carry = true;
+                    cpu.step(&mut bus).unwrap();
+                    assert_eq!(cpu.a, digits((100 + left - right) % 100));
+                    assert_eq!(cpu.status.carry, left >= right);
+                }
+            }
         }
     }
 }

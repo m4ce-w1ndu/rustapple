@@ -1,6 +1,6 @@
 //! The ways an instruction can name its operand.
 
-use super::{Bus, Cpu, CpuVariant};
+use super::{Bus, Cpu};
 
 /// An addressing mode (REQ-CORE-001).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +88,7 @@ impl Cpu {
             return (address, 0);
         }
         // The 65C02 was changed so that it no longer reads a wrong address.
-        if guess == address || self.variant == CpuVariant::Nmos6502 {
+        if guess == address || !self.is_cmos() {
             bus.read(guess);
         }
         (address, 1)

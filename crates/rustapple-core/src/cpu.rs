@@ -147,6 +147,11 @@ impl Cpu {
         }
     }
 
+    /// Says whether this is the 65C02 (REQ-CORE-001).
+    fn is_cmos(&self) -> bool {
+        self.variant == CpuVariant::Cmos65C02
+    }
+
     /// Resets the processor and returns the cycles used (REQ-CORE-002,
     /// REQ-CORE-003).
     ///
@@ -158,7 +163,7 @@ impl Cpu {
         self.status.interrupt_disable = true;
         // The NMOS chip leaves decimal mode as it was, so ROMs have to clear
         // it themselves. The CMOS chip clears it here.
-        if self.variant == CpuVariant::Cmos65C02 {
+        if self.is_cmos() {
             self.status.decimal = false;
         }
         self.pc = bus.read_word(RESET_VECTOR);
@@ -331,6 +336,24 @@ impl Cpu {
             0xC0 => self.compare(bus, Mode::Immediate, self.y),
             0xC4 => self.compare(bus, Mode::ZeroPage, self.y),
             0xCC => self.compare(bus, Mode::Absolute, self.y),
+            // ADC
+            0x69 => self.adc(bus, Mode::Immediate),
+            0x65 => self.adc(bus, Mode::ZeroPage),
+            0x75 => self.adc(bus, Mode::ZeroPageX),
+            0x6D => self.adc(bus, Mode::Absolute),
+            0x7D => self.adc(bus, Mode::AbsoluteX),
+            0x79 => self.adc(bus, Mode::AbsoluteY),
+            0x61 => self.adc(bus, Mode::IndexedIndirect),
+            0x71 => self.adc(bus, Mode::IndirectIndexed),
+            // SBC
+            0xE9 => self.sbc(bus, Mode::Immediate),
+            0xE5 => self.sbc(bus, Mode::ZeroPage),
+            0xF5 => self.sbc(bus, Mode::ZeroPageX),
+            0xED => self.sbc(bus, Mode::Absolute),
+            0xFD => self.sbc(bus, Mode::AbsoluteX),
+            0xF9 => self.sbc(bus, Mode::AbsoluteY),
+            0xE1 => self.sbc(bus, Mode::IndexedIndirect),
+            0xF1 => self.sbc(bus, Mode::IndirectIndexed),
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -476,7 +499,7 @@ impl Cpu {
     /// 65C02 fixed this and needs one more cycle.
     fn jmp_indirect(&mut self, bus: &mut impl Bus) -> u32 {
         let pointer = self.fetch_word(bus);
-        if self.variant == CpuVariant::Cmos65C02 {
+        if self.is_cmos() {
             self.pc = bus.read_word(pointer);
             return 6;
         }
@@ -492,7 +515,7 @@ impl Cpu {
         self.push_word(bus, self.pc.wrapping_add(1));
         self.push(bus, self.status.to_byte(true));
         self.status.interrupt_disable = true;
-        if self.variant == CpuVariant::Cmos65C02 {
+        if self.is_cmos() {
             self.status.decimal = false;
         }
         self.pc = bus.read_word(INTERRUPT_VECTOR);
