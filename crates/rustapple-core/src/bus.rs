@@ -4,7 +4,7 @@ use crate::banking::{Bank, BankSwitches};
 use crate::cpu::Bus;
 use crate::disk::controller::DiskController;
 use crate::display::DisplaySwitches;
-use crate::input::KeyboardLatch;
+use crate::input::{KeyboardLatch, Paddles};
 use crate::memory::Memory;
 use crate::rom::SystemRom;
 use crate::speaker::Speaker;
@@ -33,6 +33,8 @@ pub struct SystemBus {
     pub keyboard: KeyboardLatch,
     /// The three push buttons, true while held down.
     pub buttons: [bool; 3],
+    /// The paddles or joystick.
+    pub paddles: Paddles,
     /// The speaker.
     pub speaker: Speaker,
     /// The Disk II controller in slot 6, with its drives.
@@ -52,6 +54,7 @@ impl SystemBus {
             display: DisplaySwitches::default(),
             keyboard: KeyboardLatch::default(),
             buttons: [false; 3],
+            paddles: Paddles::default(),
             speaker: Speaker::new(sample_rate),
             disk: DiskController::default(),
         }
@@ -75,6 +78,7 @@ impl SystemBus {
     /// REQ-CORE-011, REQ-CORE-014, REQ-DISK-003).
     pub fn advance(&mut self, cycles: u32) {
         self.frame_cycle = (self.frame_cycle + cycles) % CYCLES_PER_FRAME;
+        self.paddles.advance(cycles);
         self.speaker.advance(cycles);
         self.disk.advance(cycles);
     }
@@ -122,6 +126,7 @@ impl SystemBus {
             0xC030..=0xC03F => self.speaker.toggle(),
             0xC050..=0xC057 => self.display.access(address),
             0xC05E | 0xC05F if self.is_iie => self.display.access_iie(address),
+            0xC070..=0xC07F => self.paddles.trigger(),
             0xC080..=0xC08F => self.memory.access_language_card(address, is_write),
             _ => {}
         }
@@ -198,6 +203,10 @@ impl Bus for SystemBus {
             0xC061..=0xC063 | 0xC069..=0xC06B => {
                 let button = usize::from(address & 0x07) - 1;
                 u8::from(self.buttons[button]) << 7 | self.floating_bus() & 0x7F
+            }
+            0xC064..=0xC067 | 0xC06C..=0xC06F => {
+                let running = self.paddles.is_running(usize::from(address & 0x03));
+                u8::from(running) << 7 | self.floating_bus() & 0x7F
             }
             // Only the even addresses of the disk controller return data.
             0xC0E0..=0xC0EF => {
@@ -375,5 +384,20 @@ mod tests {
         assert_eq!(bus.read(0xC019) & 0x80, 0x80);
         bus.advance(1);
         assert_eq!(bus.read(0xC019) & 0x80, 0);
+    }
+
+    /// Checks that a paddle's timer runs in proportion to its position
+    /// (REQ-CORE-010).
+    #[test]
+    fn paddle_timers_follow_their_position() {
+        let mut bus = bus();
+        bus.paddles.positions = [0, 100, 0, 0];
+        bus.read(0xC070);
+        assert_eq!(bus.read(0xC064) & 0x80, 0);
+        assert_eq!(bus.read(0xC065) & 0x80, 0x80);
+        bus.advance(1_099);
+        assert_eq!(bus.read(0xC065) & 0x80, 0x80);
+        bus.advance(1);
+        assert_eq!(bus.read(0xC065) & 0x80, 0);
     }
 }

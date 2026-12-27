@@ -157,6 +157,7 @@ impl Machine {
             self.bus.keyboard.press(key);
         }
         self.bus.buttons = state.buttons;
+        self.bus.paddles.positions = state.paddles;
 
         self.run_frame_cycles()?;
 

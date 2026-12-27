@@ -13,8 +13,6 @@ pub struct InputState {
     /// The three push buttons, true while held down.
     pub buttons: [bool; 3],
     /// The four paddle positions, where a joystick uses two for its axes.
-    ///
-    /// The machine does not read these yet (REQ-CORE-010).
     pub paddles: [u8; 4],
 }
 

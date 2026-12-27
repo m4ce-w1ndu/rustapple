@@ -27,6 +27,44 @@ impl KeyboardLatch {
     }
 }
 
+/// Cycles that a paddle timer runs for each step of the paddle.
+///
+/// The ROM routine that reads a paddle counts once every 11 cycles.
+const CYCLES_PER_STEP: u32 = 11;
+
+/// The four paddle inputs and their timers (REQ-CORE-010).
+///
+/// The machine cannot measure a voltage. Each paddle sets how long a timer
+/// runs, and programs count until it stops.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Paddles {
+    /// The positions, from 0 to 255.
+    pub positions: [u8; 4],
+    /// Cycles since the timers were started.
+    elapsed: u32,
+}
+
+impl Paddles {
+    /// Starts all four timers, as an access to `$C070` does (REQ-CORE-010).
+    pub fn trigger(&mut self) {
+        self.elapsed = 0;
+    }
+
+    /// Moves time forward (REQ-CORE-002, REQ-CORE-010).
+    pub fn advance(&mut self, cycles: u32) {
+        self.elapsed = self.elapsed.saturating_add(cycles);
+    }
+
+    /// Says whether the timer of a paddle is still running (REQ-CORE-010).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `paddle` is not below 4.
+    pub fn is_running(&self, paddle: usize) -> bool {
+        self.elapsed < u32::from(self.positions[paddle]) * CYCLES_PER_STEP
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
