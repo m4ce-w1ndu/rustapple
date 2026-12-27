@@ -5,4 +5,5 @@
 //! supplies those services and drives the core one video frame at a time.
 
 pub mod cpu;
+pub mod display;
 pub mod memory;
