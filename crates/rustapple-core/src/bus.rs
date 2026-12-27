@@ -1,6 +1,7 @@
 //! The system bus, which connects the processor to memory and devices.
 
 use crate::cpu::Bus;
+use crate::disk::controller::DiskController;
 use crate::display::DisplaySwitches;
 use crate::input::KeyboardLatch;
 use crate::memory::Memory;
@@ -20,6 +21,8 @@ pub struct SystemBus {
     pub buttons: [bool; 3],
     /// The speaker.
     pub speaker: Speaker,
+    /// The Disk II controller in slot 6, with its drives.
+    pub disk: DiskController,
 }
 
 impl SystemBus {
@@ -32,7 +35,15 @@ impl SystemBus {
             keyboard: KeyboardLatch::default(),
             buttons: [false; 3],
             speaker: Speaker::new(sample_rate),
+            disk: DiskController::default(),
         }
+    }
+
+    /// Moves time forward for the devices that depend on it (REQ-CORE-002,
+    /// REQ-CORE-011, REQ-DISK-003).
+    pub fn advance(&mut self, cycles: u32) {
+        self.speaker.advance(cycles);
+        self.disk.advance(cycles);
     }
 
     /// Performs the side effects that reads and writes of an address share
@@ -66,6 +77,8 @@ impl Bus for SystemBus {
                 let button = usize::from(address & 0x07) - 1;
                 if self.buttons[button] { 0x80 } else { 0x00 }
             }
+            0xC0E0..=0xC0EF => self.disk.access(address),
+            0xC600..=0xC6FF => self.disk.read_boot_rom(address as u8),
             _ => self.memory.read(address),
         }
     }
@@ -74,7 +87,12 @@ impl Bus for SystemBus {
     /// REQ-CORE-007).
     fn write(&mut self, address: u16, value: u8) {
         self.touch(address, true);
-        self.memory.write(address, value);
+        match address {
+            0xC0E0..=0xC0EF => {
+                self.disk.access(address);
+            }
+            _ => self.memory.write(address, value),
+        }
     }
 }
 
@@ -112,5 +130,15 @@ mod tests {
         for (address, expected) in [(0xC061, 0), (0xC062, 0x80), (0xC063, 0), (0xC06A, 0x80)] {
             assert_eq!(bus.read(address), expected);
         }
+    }
+
+    /// Checks that the controller card answers in slot 6 (REQ-DISK-003).
+    #[test]
+    fn disk_controller_is_in_slot_six() {
+        let mut bus = SystemBus::new(44_100);
+        bus.disk.load_boot_rom(&[0x5A; 256]).unwrap();
+        assert_eq!(bus.read(0xC600), 0x5A);
+        bus.read(0xC0E9);
+        assert!(bus.disk.is_spinning());
     }
 }

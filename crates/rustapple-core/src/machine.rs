@@ -2,7 +2,6 @@
 
 use crate::bus::SystemBus;
 use crate::cpu::{Cpu, CpuError, CpuVariant};
-use crate::disk::DiskDrive;
 use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::memory::RomSizeError;
 use crate::timing::CYCLES_PER_FRAME;
@@ -28,7 +27,7 @@ impl Default for MachineConfig {
     }
 }
 
-/// An Apple II with its processor, memory, devices and drives.
+/// An Apple II with its processor, memory and devices.
 ///
 /// The parts are public so that tests and debugging tools can inspect them.
 #[derive(Debug, Clone)]
@@ -37,8 +36,6 @@ pub struct Machine {
     pub cpu: Cpu,
     /// Memory and the devices reached by address.
     pub bus: SystemBus,
-    /// The two disk drives (REQ-DISK-002).
-    pub drives: [DiskDrive; 2],
     /// Cycles executed since the machine was created.
     cycles: u64,
     /// The cycle count at which the current frame ends.
@@ -61,7 +58,6 @@ impl Machine {
         let mut machine = Self {
             cpu: Cpu::new(config.cpu),
             bus,
-            drives: Default::default(),
             cycles: 0,
             frame_end: 0,
             frame: FrameBuffer::new(),
@@ -77,6 +73,7 @@ impl Machine {
     /// The II Plus has no reset line to its soft switches. The system ROM sets
     /// them when it starts.
     pub fn reset(&mut self) {
+        self.bus.disk.reset();
         let cycles = self.cpu.reset(&mut self.bus);
         self.advance(cycles);
         // Start a new frame here, so that a frame cut short by a fault is not
@@ -90,10 +87,10 @@ impl Machine {
         self.cycles
     }
 
-    /// Moves time forward for every device (REQ-CORE-002, REQ-CORE-011).
+    /// Moves time forward for every device (REQ-CORE-002).
     fn advance(&mut self, cycles: u32) {
         self.cycles += u64::from(cycles);
-        self.bus.speaker.advance(cycles);
+        self.bus.advance(cycles);
     }
 
     /// Executes instructions until one frame's worth of cycles has passed
