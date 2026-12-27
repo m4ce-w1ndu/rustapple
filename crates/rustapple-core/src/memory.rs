@@ -5,7 +5,7 @@
 //! system bus.
 
 use crate::banking::Bank;
-use crate::rom::SystemRom;
+use crate::rom::{Model, SystemRom};
 
 /// Size of one RAM bank in bytes.
 ///
@@ -18,6 +18,67 @@ const IO_START: u16 = 0xC000;
 
 /// First address of system ROM.
 const ROM_START: u16 = 0xD000;
+
+/// How much memory a machine has (REQ-CORE-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MemorySize {
+    /// 48K of an Apple II or II Plus without any card.
+    K48,
+    /// 64K: with a language card, or an Apple IIe without auxiliary memory.
+    K64,
+    /// 128K of an Apple IIe with the usual auxiliary card.
+    K128,
+    /// 576K of an Apple IIe, with an auxiliary card of 512K.
+    K576,
+    /// 1088K of an Apple IIe, with an auxiliary card of 1 MB.
+    K1088,
+}
+
+impl MemorySize {
+    /// Returns the sizes a model can have, smallest first (REQ-CORE-015).
+    pub fn choices(model: Model) -> &'static [Self] {
+        if model.is_iie() {
+            &[Self::K64, Self::K128, Self::K576, Self::K1088]
+        } else {
+            &[Self::K48, Self::K64]
+        }
+    }
+
+    /// Returns the size most machines of a model had (REQ-CORE-015).
+    pub fn usual(model: Model) -> Self {
+        if model.is_iie() {
+            Self::K128
+        } else {
+            Self::K64
+        }
+    }
+
+    /// Returns this size if the model can have it, or else its usual one
+    /// (REQ-CORE-015).
+    pub fn fit(self, model: Model) -> Self {
+        if Self::choices(model).contains(&self) {
+            self
+        } else {
+            Self::usual(model)
+        }
+    }
+
+    /// Returns the size in kilobytes (REQ-CORE-015).
+    pub fn kilobytes(self) -> u32 {
+        match self {
+            Self::K48 => 48,
+            Self::K64 => 64,
+            Self::K128 => 128,
+            Self::K576 => 576,
+            Self::K1088 => 1088,
+        }
+    }
+
+    /// Returns the number of auxiliary banks of 64K (REQ-CORE-015).
+    fn aux_banks(self) -> usize {
+        (self.kilobytes() / 64).saturating_sub(1) as usize
+    }
+}
 
 /// The switches of the 16K language card (REQ-CORE-006).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,38 +145,46 @@ impl Default for LanguageCard {
 /// The RAM and ROM of the emulated machine (REQ-CORE-004, REQ-CORE-006).
 #[derive(Debug, Clone)]
 pub struct Memory {
-    /// The main bank followed by the auxiliary bank, which models before the
-    /// IIe never select.
+    size: MemorySize,
+    /// The main bank followed by the auxiliary banks.
     ram: Box<[u8]>,
+    /// The auxiliary bank that the processor sees, counted from zero.
+    aux_bank: usize,
     rom: SystemRom,
     card: LanguageCard,
 }
 
 impl Memory {
     /// Creates memory with the given ROM and all RAM set to zero
-    /// (REQ-CORE-004, REQ-CORE-005).
+    /// (REQ-CORE-004, REQ-CORE-005, REQ-CORE-015).
+    ///
+    /// A size that the ROM's model cannot have is replaced by the usual one.
     ///
     /// Real RAM powers up with unpredictable contents. Zeros keep every run
     /// identical, as REQ-CORE-008 asks.
-    pub fn new(rom: SystemRom) -> Self {
+    pub fn new(rom: SystemRom, size: MemorySize) -> Self {
+        let size = size.fit(rom.model());
         Self {
-            ram: vec![0; BANK_SIZE * 2].into_boxed_slice(),
+            size,
+            ram: vec![0; BANK_SIZE * (1 + size.aux_banks())].into_boxed_slice(),
+            aux_bank: 0,
+            card: LanguageCard {
+                write_ram: size != MemorySize::K48,
+                ..LanguageCard::default()
+            },
             rom,
-            card: LanguageCard::default(),
         }
     }
 
     /// Reads the byte at `address`, taking RAM from the given bank
     /// (REQ-CORE-004, REQ-CORE-006).
     ///
-    /// Addresses with nothing behind them read as zero. The real machine would
-    /// return whatever the video circuit had last put on the bus.
+    /// Addresses with nothing behind them read as zero, and so does an
+    /// auxiliary bank that the machine does not have.
     pub fn read(&self, bank: Bank, address: u16) -> u8 {
         match address {
-            0..IO_START => self.ram[bank_start(bank) + usize::from(address)],
-            ROM_START.. if self.card.read_ram => {
-                self.ram[bank_start(bank) + self.card.ram_index(address)]
-            }
+            0..IO_START => self.ram_byte(bank, usize::from(address)),
+            ROM_START.. if self.card.read_ram => self.ram_byte(bank, self.card.ram_index(address)),
             ROM_START.. => self.rom.read(address),
             _ => 0,
         }
@@ -128,19 +197,67 @@ impl Memory {
     /// writes while reads still come from ROM, which programs use to copy the
     /// ROM into RAM.
     pub fn write(&mut self, bank: Bank, address: u16, value: u8) {
-        match address {
-            0..IO_START => self.ram[bank_start(bank) + usize::from(address)] = value,
-            ROM_START.. if self.card.write_ram => {
-                self.ram[bank_start(bank) + self.card.ram_index(address)] = value;
-            }
-            _ => {}
+        let index = match address {
+            0..IO_START => usize::from(address),
+            ROM_START.. if self.card.write_ram => self.card.ram_index(address),
+            _ => return,
+        };
+        let start = self.bank_start(bank);
+        if let Some(byte) = self.ram.get_mut(start + index) {
+            *byte = value;
         }
+    }
+
+    /// Reads RAM below `$C000` as the video circuit does (REQ-CORE-015,
+    /// REQ-VIDEO-003).
+    ///
+    /// The picture always comes from the first auxiliary bank, whichever one
+    /// the processor is using.
+    pub fn read_display(&self, bank: Bank, address: u16) -> u8 {
+        let start = match bank {
+            Bank::Main => 0,
+            Bank::Aux => BANK_SIZE,
+        };
+        let index = start + usize::from(address);
+        self.ram.get(index).copied().unwrap_or(0)
+    }
+
+    /// Returns how much memory there is (REQ-CORE-015, REQ-UI-005).
+    pub fn size(&self) -> MemorySize {
+        self.size
+    }
+
+    /// Selects an auxiliary bank, as a write to `$C073` does (REQ-CORE-015).
+    ///
+    /// Numbers beyond the last bank are ignored. Programs find out the size by
+    /// checking which banks keep what they store.
+    pub fn select_aux_bank(&mut self, bank: u8) {
+        let bank = usize::from(bank);
+        if bank < self.size.aux_banks() {
+            self.aux_bank = bank;
+        }
+    }
+
+    /// Returns where a bank starts in the RAM array (REQ-CORE-006,
+    /// REQ-CORE-015).
+    fn bank_start(&self, bank: Bank) -> usize {
+        match bank {
+            Bank::Main => 0,
+            Bank::Aux => BANK_SIZE * (1 + self.aux_bank),
+        }
+    }
+
+    /// Reads a byte of a bank (REQ-CORE-006).
+    fn ram_byte(&self, bank: Bank, index: usize) -> u8 {
+        let index = self.bank_start(bank) + index;
+        self.ram.get(index).copied().unwrap_or(0)
     }
 
     /// Returns the language card switches to their power-on state
     /// (REQ-CORE-003, REQ-CORE-006).
     pub fn reset_language_card(&mut self) {
         self.card = LanguageCard::default();
+        self.aux_bank = 0;
     }
 
     /// Says whether bank 2 of the language card is selected (REQ-CORE-006).
@@ -162,15 +279,10 @@ impl Memory {
     /// Applies an access to the language card switches at `$C080` to `$C08F`
     /// (REQ-CORE-006, REQ-CORE-007).
     pub fn access_language_card(&mut self, address: u16, is_write: bool) {
-        self.card.access(address, is_write);
-    }
-}
-
-/// Returns where a bank starts in the RAM array (REQ-CORE-006).
-fn bank_start(bank: Bank) -> usize {
-    match bank {
-        Bank::Main => 0,
-        Bank::Aux => BANK_SIZE,
+        // An Apple II with 48K has no card that could react.
+        if self.size != MemorySize::K48 {
+            self.card.access(address, is_write);
+        }
     }
 }
 
@@ -181,7 +293,8 @@ mod tests {
 
     /// Returns memory whose ROM is filled with one value (REQ-MAINT-002).
     fn memory_with_rom(value: u8) -> Memory {
-        Memory::new(SystemRom::from_image(&[value; MAIN_ROM_SIZE]).unwrap())
+        let rom = SystemRom::from_image(&[value; MAIN_ROM_SIZE]).unwrap();
+        Memory::new(rom, MemorySize::K64)
     }
 
     /// Checks that both ends of visible RAM keep what is written to them
@@ -256,5 +369,18 @@ mod tests {
         );
         memory.access_language_card(0xC082, false);
         assert_eq!(memory.read(Bank::Main, 0xD000), 0xEE);
+    }
+
+    /// Checks that a 48K machine always shows its ROM and that a size is
+    /// adjusted to the model (REQ-CORE-015).
+    #[test]
+    fn size_decides_about_the_language_card() {
+        let rom = SystemRom::from_image(&[7; MAIN_ROM_SIZE]).unwrap();
+        let mut memory = Memory::new(rom.clone(), MemorySize::K48);
+        memory.access_language_card(0xC083, false);
+        memory.access_language_card(0xC083, false);
+        memory.write(Bank::Main, 0xE000, 1);
+        assert_eq!(memory.read(Bank::Main, 0xE000), 7);
+        assert_eq!(Memory::new(rom, MemorySize::K128).size(), MemorySize::K64);
     }
 }

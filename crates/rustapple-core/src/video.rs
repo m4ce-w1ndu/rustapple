@@ -208,7 +208,7 @@ impl Screen<'_> {
     fn fetch(&self, bank: Bank, address: u16) -> [u8; COLUMNS] {
         let mut bytes = [0; COLUMNS];
         for (byte, address) in bytes.iter_mut().zip(address..) {
-            *byte = self.memory.read(bank, address);
+            *byte = self.memory.read_display(bank, address);
         }
         bytes
     }
@@ -404,11 +404,14 @@ fn hires_line_address(page2: bool, y: usize) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::MemorySize;
     use crate::rom::{MAIN_ROM_SIZE, SystemRom};
 
     /// Returns memory with an empty ROM (REQ-MAINT-002).
     fn empty_memory() -> Memory {
-        Memory::new(SystemRom::from_image(&[0; MAIN_ROM_SIZE]).unwrap())
+        let image = vec![0; 0x1000 + MAIN_ROM_SIZE];
+        // Any IIe will do, since only it has all modes.
+        Memory::new(SystemRom::from_image(&image).unwrap(), MemorySize::K128)
     }
 
     /// Checks the size of a frame and where a pixel is stored

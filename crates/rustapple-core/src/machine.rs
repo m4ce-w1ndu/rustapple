@@ -3,6 +3,7 @@
 use crate::bus::SystemBus;
 use crate::cpu::{Cpu, CpuError, CpuVariant};
 use crate::host::{AudioOutput, InputSource, VideoOutput};
+use crate::memory::MemorySize;
 use crate::rom::{Model, SystemRom};
 use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
 use crate::video::{FRAME_HEIGHT, FrameBuffer, Monitor, Screen, flash_phase};
@@ -12,13 +13,18 @@ use crate::video::{FRAME_HEIGHT, FrameBuffer, Monitor, Screen, flash_phase};
 pub struct MachineConfig {
     /// Audio samples per second (REQ-CORE-011).
     pub sample_rate: u32,
+    /// The size of the memory, or nothing for the usual one of the ROM's model
+    /// (REQ-CORE-015).
+    pub memory: Option<MemorySize>,
 }
 
 impl Default for MachineConfig {
-    /// Describes a machine with 44.1 kHz sound (REQ-CORE-011).
+    /// Describes a machine with 44.1 kHz sound and the usual memory
+    /// (REQ-CORE-011, REQ-CORE-015).
     fn default() -> Self {
         Self {
             sample_rate: 44_100,
+            memory: None,
         }
     }
 }
@@ -58,7 +64,11 @@ impl Machine {
             Model::AppleIIeEnhanced => CpuVariant::Cmos65C02,
             _ => CpuVariant::Nmos6502,
         };
-        let bus = SystemBus::new(rom, config.sample_rate);
+        let bus = SystemBus::new(
+            rom,
+            config.memory.unwrap_or(MemorySize::usual(model)),
+            config.sample_rate,
+        );
         let mut machine = Self {
             model,
             cpu: Cpu::new(variant),

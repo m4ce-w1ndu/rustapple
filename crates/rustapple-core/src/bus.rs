@@ -5,7 +5,7 @@ use crate::cpu::Bus;
 use crate::disk::controller::DiskController;
 use crate::display::DisplaySwitches;
 use crate::input::{KeyboardLatch, Paddles};
-use crate::memory::Memory;
+use crate::memory::{Memory, MemorySize};
 use crate::rom::SystemRom;
 use crate::speaker::Speaker;
 use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
@@ -43,12 +43,13 @@ pub struct SystemBus {
 
 impl SystemBus {
     /// Creates a bus with the given ROM, empty RAM and a speaker that uses
-    /// `sample_rate` (REQ-CORE-004, REQ-CORE-005, REQ-CORE-011).
-    pub fn new(rom: SystemRom, sample_rate: u32) -> Self {
+    /// `sample_rate` (REQ-CORE-004, REQ-CORE-005, REQ-CORE-011,
+    /// REQ-CORE-015).
+    pub fn new(rom: SystemRom, memory: MemorySize, sample_rate: u32) -> Self {
         Self {
             is_iie: rom.model().is_iie(),
             frame_cycle: 0,
-            memory: Memory::new(rom),
+            memory: Memory::new(rom, memory),
             firmware_expansion: false,
             banks: BankSwitches::default(),
             display: DisplaySwitches::default(),
@@ -97,7 +98,7 @@ impl SystemBus {
     /// take turns using memory and the last value lingers.
     fn floating_bus(&self) -> u8 {
         let address = fetch_address(self.frame_cycle, self.visible_display(), self.is_iie);
-        self.memory.read(Bank::Main, address)
+        self.memory.read_display(Bank::Main, address)
     }
 
     /// Returns the display switches as the video circuit sees them
@@ -233,6 +234,7 @@ impl Bus for SystemBus {
         match address {
             0xC000..=0xC00B if self.is_iie => self.banks.access(address),
             0xC00C..=0xC00F if self.is_iie => self.display.access_iie(address),
+            0xC073 if self.is_iie => self.memory.select_aux_bank(value),
             0xC0E0..=0xC0EF => {
                 self.disk.access(address);
             }
@@ -252,7 +254,7 @@ mod tests {
     /// Returns the bus of a II Plus with an empty ROM (REQ-MAINT-002).
     fn bus() -> SystemBus {
         let rom = SystemRom::from_image(&[0; MAIN_ROM_SIZE]).unwrap();
-        SystemBus::new(rom, 44_100)
+        SystemBus::new(rom, MemorySize::K64, 44_100)
     }
 
     /// Checks that display switches react to reads and writes alike
@@ -302,7 +304,11 @@ mod tests {
     fn iie_bus() -> SystemBus {
         let mut image = vec![0xF1; 0x4000];
         image[0x1000..].fill(0);
-        SystemBus::new(SystemRom::from_image(&image).unwrap(), 44_100)
+        SystemBus::new(
+            SystemRom::from_image(&image).unwrap(),
+            MemorySize::K576,
+            44_100,
+        )
     }
 
     /// Checks that a byte written to auxiliary memory is separate from main
@@ -399,5 +405,24 @@ mod tests {
         assert_eq!(bus.read(0xC065) & 0x80, 0x80);
         bus.advance(1);
         assert_eq!(bus.read(0xC065) & 0x80, 0);
+    }
+
+    /// Checks that the banks of an expanded card are separate, and that a
+    /// number without a bank changes nothing (REQ-CORE-015).
+    #[test]
+    fn expanded_memory_has_banks() {
+        let mut bus = iie_bus();
+        bus.write(0xC005, 0);
+        bus.write(0xC003, 0);
+        for bank in 0..8 {
+            bus.write(0xC073, bank);
+            bus.write(0x2000, bank + 1);
+        }
+        bus.write(0xC073, 8);
+        assert_eq!(bus.read(0x2000), 8);
+        bus.write(0xC073, 2);
+        assert_eq!(bus.read(0x2000), 3);
+        // The screen keeps showing the first bank.
+        assert_eq!(bus.memory.read_display(Bank::Aux, 0x2000), 1);
     }
 }
