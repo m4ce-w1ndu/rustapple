@@ -49,6 +49,20 @@ impl SystemBus {
         }
     }
 
+    /// Passes the reset line on to the devices (REQ-CORE-003).
+    ///
+    /// The IIe returns its memory and display switches to their first state.
+    /// Older models have no reset line to them, and leave this to the ROM.
+    pub fn reset(&mut self) {
+        self.disk.reset();
+        if self.is_iie {
+            self.firmware_expansion = false;
+            self.banks = BankSwitches::default();
+            self.display = DisplaySwitches::default();
+            self.memory.reset_language_card();
+        }
+    }
+
     /// Moves time forward for the devices that depend on it (REQ-CORE-002,
     /// REQ-CORE-011, REQ-DISK-003).
     pub fn advance(&mut self, cycles: u32) {
@@ -63,6 +77,9 @@ impl SystemBus {
     /// the direction of the transfer. The language card is the exception.
     fn touch(&mut self, address: u16, is_write: bool) {
         match address {
+            // The IIe reports its switches here, and only the first address or a
+            // write clears the strobe.
+            0xC011..=0xC01F if self.is_iie && !is_write => {}
             0xC010..=0xC01F => self.keyboard.clear_strobe(),
             0xC030..=0xC03F => self.speaker.toggle(),
             0xC050..=0xC057 => self.display.access(address),
@@ -70,6 +87,30 @@ impl SystemBus {
             0xC080..=0xC08F => self.memory.access_language_card(address, is_write),
             _ => {}
         }
+    }
+
+    /// Reports the state of an Apple IIe switch in bit 7 (REQ-CORE-007).
+    ///
+    /// The other bits hold the last key code, which shares the same chip.
+    fn read_status(&self, address: u16) -> u8 {
+        let on = match address & 0x0F {
+            0x1 => self.memory.card_bank2(),
+            0x2 => self.memory.card_reads_ram(),
+            0x3 => self.banks.aux_read,
+            0x4 => self.banks.aux_write,
+            0x5 => self.banks.internal_rom,
+            0x6 => self.banks.aux_zero_page,
+            0x7 => self.banks.slot3_rom,
+            0x8 => self.banks.store_80,
+            0xA => self.display.text,
+            0xB => self.display.mixed,
+            0xC => self.display.page2,
+            0xD => self.display.hires,
+            0xE => self.display.alternate_characters,
+            0xF => self.display.columns_80,
+            _ => false,
+        };
+        u8::from(on) << 7 | self.keyboard.read() & 0x7F
     }
 
     /// Reads the range that the ROMs of the cards share (REQ-CORE-004,
@@ -110,6 +151,7 @@ impl Bus for SystemBus {
         self.touch(address, false);
         match address {
             0xC000..=0xC00F => self.keyboard.read(),
+            0xC011..=0xC01F if self.is_iie => self.read_status(address),
             // A pressed button sets bit 7. Address bit 3 is not decoded, so
             // the buttons appear a second time at $C069 to $C06B.
             0xC061..=0xC063 | 0xC069..=0xC06B => {
@@ -236,5 +278,28 @@ mod tests {
         bus.write(0xC007, 0);
         assert_eq!(bus.read(0xC600), 0xF1);
         assert_eq!(bus.read(0xC800), 0xF1);
+    }
+
+    /// Checks that each switch is reported at its own address and that a reset
+    /// clears them (REQ-CORE-003, REQ-CORE-007).
+    #[test]
+    fn iie_reports_its_switches() {
+        let mut bus = iie_bus();
+        for (switch, status) in [
+            (0xC003, 0xC013),
+            (0xC005, 0xC014),
+            (0xC007, 0xC015),
+            (0xC009, 0xC016),
+            (0xC00B, 0xC017),
+            (0xC001, 0xC018),
+            (0xC00D, 0xC01F),
+        ] {
+            assert_eq!(bus.read(status) & 0x80, 0);
+            bus.write(switch, 0);
+            assert_eq!(bus.read(status) & 0x80, 0x80);
+        }
+        bus.reset();
+        assert_eq!(bus.banks, BankSwitches::default());
+        assert_eq!(bus.read(0xC01F) & 0x80, 0);
     }
 }

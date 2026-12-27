@@ -68,13 +68,9 @@ impl Machine {
         machine
     }
 
-    /// Resets the processor and keeps memory, switches and disks
-    /// (REQ-CORE-003).
-    ///
-    /// The II Plus has no reset line to its soft switches. The system ROM sets
-    /// them when it starts.
+    /// Resets the processor and keeps memory and disks (REQ-CORE-003).
     pub fn reset(&mut self) {
-        self.bus.disk.reset();
+        self.bus.reset();
         let cycles = self.cpu.reset(&mut self.bus);
         self.advance(cycles);
         // Start a new frame here, so that a frame cut short by a fault is not

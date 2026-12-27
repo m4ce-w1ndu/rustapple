@@ -137,6 +137,23 @@ impl Memory {
         }
     }
 
+    /// Returns the language card switches to their power-on state
+    /// (REQ-CORE-003, REQ-CORE-006).
+    pub fn reset_language_card(&mut self) {
+        self.card = LanguageCard::default();
+    }
+
+    /// Says whether bank 2 of the language card is selected (REQ-CORE-006).
+    pub fn card_bank2(&self) -> bool {
+        self.card.bank2
+    }
+
+    /// Says whether the language card shows RAM instead of ROM
+    /// (REQ-CORE-006).
+    pub fn card_reads_ram(&self) -> bool {
+        self.card.read_ram
+    }
+
     /// Returns the system ROM (REQ-CORE-004).
     pub fn rom(&self) -> &SystemRom {
         &self.rom
