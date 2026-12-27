@@ -122,7 +122,7 @@ Status: implemented.
 
 The core shall be able to show a test picture with colour, sharp text and motion, so that a frontend can be checked without an Apple ROM. The diagnostic ROM provides it.
 
-Status: implemented.
+Status: withdrawn. The built-in ROM of REQ-CORE-017 has taken the place of the test picture.
 
 ### REQ-VIDEO-003: Apple II display modes
 

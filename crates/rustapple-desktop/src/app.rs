@@ -59,7 +59,7 @@ impl Session {
             sample_rate: audio.sample_rate(),
         };
         Self {
-            emulator: Emulator::with_diagnostic_rom(config),
+            emulator: Emulator::with_builtin_rom(config),
             pacer: FramePacer::default(),
             meter: SpeedMeter::default(),
             keys: KeyQueue::default(),

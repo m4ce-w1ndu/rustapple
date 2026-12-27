@@ -2,8 +2,8 @@
 
 use std::fmt;
 
+use rustapple_core::builtin::builtin_rom;
 use rustapple_core::cpu::CpuError;
-use rustapple_core::diagnostic::diagnostic_rom;
 use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
 use rustapple_core::machine::{Machine, MachineConfig};
 use rustapple_core::rom::{Model, SystemRom};
@@ -39,8 +39,8 @@ pub struct Emulator {
     machine: Machine,
     /// The system ROM, kept for when the machine is switched on again.
     rom: SystemRom,
-    /// Whether `rom` is the start screen instead of a real system ROM.
-    is_diagnostic: bool,
+    /// Whether `rom` is the one that comes with the program.
+    is_builtin: bool,
     config: MachineConfig,
     state: RunState,
 }
@@ -52,18 +52,18 @@ impl Emulator {
         Self {
             machine: Machine::new(config, rom.clone()),
             rom,
-            is_diagnostic: false,
+            is_builtin: false,
             config,
             state: RunState::Running,
         }
     }
 
-    /// Creates a machine that runs the built-in diagnostic ROM
-    /// (REQ-MAINT-004).
-    pub fn with_diagnostic_rom(config: MachineConfig) -> Self {
+    /// Creates a machine that runs the built-in ROM (REQ-CORE-017,
+    /// REQ-MAINT-004).
+    pub fn with_builtin_rom(config: MachineConfig) -> Self {
         Self {
-            is_diagnostic: true,
-            ..Self::new(config, diagnostic_rom())
+            is_builtin: true,
+            ..Self::new(config, builtin_rom(Model::AppleIIPlus))
         }
     }
 
@@ -141,7 +141,7 @@ impl Emulator {
             }
             Media::SystemRom(rom) => {
                 self.rom = rom;
-                self.is_diagnostic = false;
+                self.is_builtin = false;
                 self.restart();
                 "System ROM loaded.".to_owned()
             }
@@ -176,11 +176,11 @@ impl Emulator {
         self.machine.model()
     }
 
-    /// Names the model for the status bar, or says that there is no system ROM
+    /// Names the model for the status bar, and mentions the built-in ROM
     /// (REQ-CORE-005, REQ-UI-005).
     pub fn model_name(&self) -> String {
-        if self.is_diagnostic {
-            "No system ROM".to_owned()
+        if self.is_builtin {
+            format!("{} with built-in BASIC", self.model())
         } else {
             self.model().to_string()
         }
@@ -269,7 +269,7 @@ mod tests {
     /// Checks that only a running machine produces frames (REQ-UI-003).
     #[test]
     fn pause_stops_frames() {
-        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
         assert_eq!(frames_shown(&mut emulator), 1);
         emulator.toggle_pause();
         assert_eq!(frames_shown(&mut emulator), 0);
@@ -319,7 +319,7 @@ mod tests {
     /// (REQ-UI-009).
     #[test]
     fn restart_keeps_disks() {
-        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
         emulator.machine.bus.memory.write(Bank::Main, 0x0300, 1);
         let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
         emulator.machine.bus.disk.drive_mut(0).insert(disk);
@@ -336,7 +336,7 @@ mod tests {
     /// machine again (REQ-UI-004, REQ-UI-010).
     #[test]
     fn media_goes_to_its_place() {
-        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
         let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
         let message = emulator.load(Media::Disk(disk), 1);
         assert_eq!(message, "Disk inserted in drive 2.");
@@ -344,7 +344,7 @@ mod tests {
 
         emulator.load(Media::DiskRom(vec![7; 256]), 0);
         assert_eq!(emulator.machine.bus.disk.read_boot_rom(0), 7);
-        assert_eq!(emulator.model_name(), "No system ROM");
+        assert_eq!(emulator.model_name(), "Apple II Plus with built-in BASIC");
         emulator.load(Media::SystemRom(faulty_rom()), 0);
         assert_eq!(emulator.machine.cpu.pc, 0xD2D2);
         assert_eq!(emulator.model_name(), "Apple II Plus");
@@ -353,7 +353,7 @@ mod tests {
     /// Checks that ejecting empties only the chosen drive (REQ-UI-004).
     #[test]
     fn eject_empties_one_drive() {
-        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
         for drive in 0..2 {
             let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
             emulator.load(Media::Disk(disk), drive);
@@ -367,7 +367,7 @@ mod tests {
     /// restart (REQ-UI-011).
     #[test]
     fn monitors_take_turns() {
-        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
         let mut video = FrameCounter::default();
         assert_eq!(emulator.next_monitor(&mut video), Monitor::White);
         assert_eq!(video.0, 1);
