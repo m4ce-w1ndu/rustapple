@@ -1,10 +1,12 @@
-//! The SCSI port with its hard disks (REQ-MAC-013).
+//! The SCSI port with its hard disks (REQ-MAC-013, REQ-MAC-014).
 //!
 //! The controller is an NCR 5380. It does little by itself: the program moves
 //! almost every signal of the bus, and the disk answers.
 
 use std::error::Error;
 use std::fmt;
+
+use crate::volume;
 
 /// Bytes in a block.
 const BLOCK_BYTES: usize = 512;
@@ -71,6 +73,8 @@ impl Error for HardDiskError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HardDisk {
     data: Vec<u8>,
+    /// Bytes at the beginning that are not in the file (REQ-MAC-014).
+    hidden: usize,
     /// Whether programs are kept from writing.
     pub is_protected: bool,
     /// Whether it differs from its file.
@@ -81,7 +85,8 @@ pub struct HardDisk {
 
 impl HardDisk {
     /// Reads an image of a whole disk, which begins with the block that lists
-    /// the drivers (REQ-MAC-013).
+    /// the drivers, or one with only a file system, which gets a driver
+    /// (REQ-MAC-013, REQ-MAC-014).
     ///
     /// # Errors
     ///
@@ -90,11 +95,18 @@ impl HardDisk {
         if data.is_empty() || !data.len().is_multiple_of(BLOCK_BYTES) {
             return Err(HardDiskError::Size(data.len()));
         }
-        if !data.starts_with(b"ER") {
+        let (data, hidden) = if data.starts_with(b"ER") {
+            (data, 0)
+        } else if volume::is_volume(&data) {
+            let mut whole = volume::front(data.len());
+            whole.extend(data);
+            (whole, volume::FRONT_BYTES)
+        } else {
             return Err(HardDiskError::Unknown);
-        }
+        };
         Ok(Self {
             data,
+            hidden,
             is_protected: false,
             is_changed: false,
             changes: 0,
@@ -107,9 +119,10 @@ impl HardDisk {
         self.changes
     }
 
-    /// Returns the file for the disk (REQ-MAC-013).
+    /// Returns the file for the disk, without a driver that it did not have
+    /// before (REQ-MAC-013, REQ-MAC-014).
     pub fn to_image(&self) -> &[u8] {
-        &self.data
+        &self.data[self.hidden..]
     }
 
     /// Returns the bytes of some blocks, or nothing if the disk ends before them
@@ -577,5 +590,22 @@ mod tests {
             HardDisk::from_image(vec![0; 512]),
             Err(HardDiskError::Unknown)
         );
+    }
+
+    /// Checks that a file system gets a driver, which never reaches its file
+    /// (REQ-MAC-014).
+    #[test]
+    fn volumes_get_a_driver() {
+        let mut image = vec![7; 8 * BLOCK_BYTES];
+        image[2 * BLOCK_BYTES..][..2].copy_from_slice(b"BD");
+        let mut scsi = port();
+        scsi.disks[0] = Some(HardDisk::from_image(image.clone()).unwrap());
+        select(&mut scsi, 0);
+        send(&mut scsi, &[0x08, 0, 0, 0, 1, 0]);
+        assert_eq!([receive(&mut scsi), receive(&mut scsi)], *b"ER");
+        scsi.reset();
+        scsi.store(volume::FRONT_BYTES, &[9]);
+        image[0] = 9;
+        assert_eq!(scsi.disks[0].as_ref().unwrap().to_image(), image);
     }
 }
