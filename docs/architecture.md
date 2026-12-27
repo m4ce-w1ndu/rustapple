@@ -12,21 +12,18 @@ flowchart TD
         desktop[rustapple-desktop]
         mobile[rustapple-mobile, future]
     end
-    ui[rustapple-ui, future shared Slint components]
     core[rustapple-core]
     desktop --> core
-    mobile --> core
-    desktop -.-> ui
-    mobile -.-> ui
+    mobile -.-> core
 ```
 
-`rustapple-core` is the Apple II itself. It holds the processor, memory, soft switches, keyboard latch, speaker, drives and framebuffer. It uses only the Rust standard library and has no access to files, clocks, windows or sound devices (REQ-PLAT-001). Everything it needs arrives as an argument, which makes a run repeatable and easy to test.
+`rustapple-core` is the Apple II itself. It holds the processor, memory, soft switches, keyboard latch, speaker, drives and framebuffer. It also holds the tools that look into the machine: the description of the instruction set, the disassembler, the assembler, the debugger and the names of the memory regions. It uses only the Rust standard library and has no access to files, clocks, windows or sound devices (REQ-PLAT-001). Everything it needs arrives as an argument, which makes a run repeatable and easy to test.
 
-`rustapple-desktop` is the program the user starts. It owns the Slint window, decides when to run the next frame, translates key presses, and reports faults. It also owns the file dialogs and the sound device.
+`rustapple-desktop` is the program the user starts. It owns the Slint window and the launcher, keeps the profiles, decides when to run the next frame, translates key presses, and reports faults. It also owns the file dialogs and the sound device.
 
 ## Inside the core
 
-`Machine` is the type a frontend uses. It contains a `Cpu`, a `SystemBus` and a `FrameBuffer`. The bus owns `Memory` and all the devices that the processor reaches through addresses, including the `DiskController` with its two `DiskDrive` values.
+`Machine` is the type a frontend uses. It contains a `Cpu`, a `SystemBus` and a `FrameBuffer`. The bus owns `Memory` and all the devices that the processor reaches through addresses, including the `DiskController` with its two `DiskDrive` values and the `HardDisk` controller with its two volumes. `SlotLayout` says which card is in which slot, and `MachineConfig` brings the layout together with the memory size and what to start from.
 
 The processor does not know what it is connected to. It runs against the `Bus` trait, which has one method to read a byte and one to write a byte. In the machine this is the `SystemBus`. In processor tests it is a plain array. Reads take `&mut self` because on an Apple II a read can change the machine: reading `$C030` clicks the speaker, and reading `$C050` turns on graphics.
 
@@ -36,7 +33,7 @@ Time is measured in processor cycles. The processor finishes an instruction and 
 
 `SystemRom` accepts an image of 12K or 16K and works out the `Model` from identification bytes that Apple placed in the ROM. The model then decides everything else: which processor to use, whether the IIe switches respond, and which characters exist. There is no separate setting that could disagree with the ROM.
 
-`Memory` holds two banks of 64K, the ROM and the language card. It does not know why a bank is chosen. That is the task of `BankSwitches`, which turns an address and the state of the IIe switches into a `Bank`. On older models the switches never change, so the second bank is never reached. The video circuit does not use these switches and names its bank directly.
+`Memory` holds up to seventeen banks of 64K, the ROM and the language card. One bank is main memory. The others are auxiliary memory, of which a memory expansion shows one at a time through a register at `$C073`. It does not know why a bank is chosen. That is the task of `BankSwitches`, which turns an address and the state of the IIe switches into a `Bank`. On older models the switches never change, so the second bank is never reached. The video circuit does not use these switches and names its bank directly.
 
 ```mermaid
 flowchart TD
@@ -47,7 +44,7 @@ flowchart TD
     area -- "$D000 to $FFFF" --> card{Language card reads RAM?}
     firmware -- Yes --> internal[Firmware from the system ROM]
     firmware -- No --> slot{Card with a ROM in the slot?}
-    slot -- Yes --> cardrom[ROM of the Disk II controller]
+    slot -- Yes --> cardrom[ROM of the card]
     slot -- No --> floating[Floating bus]
     switches -. nothing there .-> floating
     card -- Yes --> banks
@@ -55,6 +52,8 @@ flowchart TD
 ```
 
 The floating bus is the byte that the video circuit is fetching at that moment. The `scanner` module computes its address from the position in the frame. Some programs use it to follow the beam.
+
+The built-in ROM is not a file but a program. Its source is in `crates/rustapple-core/rom`, and the project's own assembler translates it the first time it is needed. It contains the start screen with the logo, an integer BASIC, and the entry points that short machine programs use most. The firmware of the hard disk controller is made in the same way. Both were written for this project (REQ-MAINT-005).
 
 What happens between loading a ROM and the BASIC prompt is described in the [ROM guide](roms.md).
 
@@ -96,7 +95,7 @@ The emulator runs on the user interface thread, since a frame takes far less tim
 
 ## Loading a disk
 
-The frontend handles the file and the core handles its contents. This split matters on mobile systems, where a document picker may give access to bytes without giving a usable path. The same path serves ROM files, which are recognised by their size, and files named on the command line.
+The frontend handles the file and the core handles its contents. This split matters on mobile systems, where a document picker may give access to bytes without giving a usable path. The same path serves hard disk images and ROM files. The latter are recognised by their size.
 
 ```mermaid
 flowchart TD
@@ -110,47 +109,134 @@ flowchart TD
     format -- No --> error
     format -- Yes --> size{Size right for the format?}
     size -- No --> error
-    size -- Yes --> insert[Insert the image into the DiskDrive]
-    insert --> controller[Disk II controller reads it when the program asks]
+    size -- Yes --> insert[Insert the image into the drive]
+    insert --> controller[Its controller reads it when the program asks]
 ```
 
 The image is checked completely before the drive is touched, so a bad file never replaces a good disk.
 
-Sector images hold only the data, while the controller expects what the drive head would read. `DiskImage::track` therefore encodes a track with its gaps, headers and checksums when the head arrives there. Nibble images already contain that form.
+Sector images hold only the data, while the controller expects what the drive head would read. `DiskImage::track` therefore encodes a track with its gaps, headers and checksums when the head arrives there. Nibble images already contain that form. The hard disk controller works in blocks of 512 bytes and needs no encoding.
 
-## The user interface
+## From the launcher to the emulator
 
-The interface is written in Slint. `MainWindow` arranges the components and passes everything on to Rust. The components keep no state about the machine. They receive properties and report clicks through callbacks.
+The program opens with the launcher, which edits a `Profile`. A profile is plain data and can be saved. `Launch` joins it with the ROM folder and answers two questions: what is still missing, and what the finished machine is. The first is asked after every change, so the Start button is available exactly when starting makes sense. Files are read only when the machine is built, and a file that turns out to be unusable leaves the user in the launcher with an explanation.
 
 ```mermaid
 flowchart TD
-    window[MainWindow] --> toolbar[Toolbar]
-    window --> display[Display]
-    window --> status[StatusBar]
-    window --> about[AboutPanel]
-    toolbar --> button[IconButton]
-    toolbar --> drive[DriveSlot]
-    drive --> button
-    theme[Theme] -. colours and sizes .-> window
-    theme -.-> toolbar
-    theme -.-> display
-    theme -.-> status
-    theme -.-> about
-    window -- callbacks --> session[Session in app.rs]
-    session -- properties --> window
-    session --> emulator[Emulator]
-    emulator --> machine[Machine in the core]
+    open[Program opens] --> named{Files on the command line?}
+    named -- Yes --> guess[Make a profile from the files]
+    guess --> check
+    named -- No --> launcher[Launcher shows the profile]
+    launcher --> change[User changes a setting or picks a saved profile]
+    change --> check{Launch finds a problem?}
+    check -- Yes --> explain[Say what is missing]
+    explain --> launcher
+    check -- No --> ready[Start is available]
+    ready --> build[Read the files and build the Emulator]
+    build --> usable{All files usable?}
+    usable -- No --> explain
+    usable -- Yes --> fade[Launcher fades out over the running machine]
+    fade --> emulator[Emulator view]
+    emulator -- F2 --> pause[Pause the machine]
+    pause --> launcher
+    launcher -- Back to the machine --> emulator
 ```
 
-`Theme` holds all colours and measurements, so the look can be changed in one place. No component takes the keyboard focus except the window's own key handler, because typing belongs to the emulated machine.
+The machine behind the launcher is kept until another one starts, so a look at the settings costs nothing.
 
-`Display` works in device pixels and scales without smoothing. By default it uses the largest 4:3 picture that fits. With integer scaling it uses the largest whole multiple of the framebuffer, whose lines are always drawn twice as high as its dots are wide.
+## Debugging and stepping
+
+The debugger is part of the core. `Machine::step` executes one instruction and moves the devices forward by its cycles, exactly as `run_frame` does, so stepping does not change the timing. `Debugger` holds the breakpoints and at most one goal, such as the return from a subroutine. `run_frame` asks it before every instruction whether to stop.
+
+Stepping over a subroutine therefore needs no loop of its own. The frontend sets the goal and lets the machine run in the usual way, and the window stays usable even if the subroutine takes a minute.
+
+```mermaid
+flowchart TD
+    paused[Machine paused] --> action{User's choice}
+    action -- Step into --> one[Machine executes one instruction]
+    one --> show[Refresh picture, registers, listing and memory]
+    show --> paused
+    action -- Step over --> call{Is it a JSR?}
+    call -- No --> one
+    call -- Yes --> goal[Set the goal: back behind the JSR]
+    action -- Step out --> leave[Set the goal: subroutine left]
+    action -- Run --> run
+    goal --> run[Run frames as usual]
+    leave --> run
+    run --> stop{Breakpoint or goal reached?}
+    stop -- No --> next[Execute the next instruction]
+    next --> fault{Fault?}
+    fault -- No --> run
+    fault -- Yes --> faulted[Stop and explain the fault]
+    stop -- Yes --> show
+    action -- Load a program --> assemble[Assemble the source]
+    assemble --> valid{Any mistake?}
+    valid -- Yes --> line[Name the line and the mistake]
+    line --> paused
+    valid -- No --> snapshot[Keep a copy of the machine for Undo]
+    snapshot --> write[Write the bytes into memory]
+    write --> paused
+```
+
+Looking at memory must not disturb the machine, because reading some addresses has effects. `SystemBus::peek` returns what the processor would see without causing them, and all tools use it. `Machine` can be cloned, which is how the assembly workspace goes back to the state before an experiment.
+
+While the machine runs, the open panel is refreshed ten times a second. `CodeView` keeps the listing still as long as the program counter stays inside it, and `MemoryView` remembers the bytes it showed last, so that it can mark those that changed.
+
+## The user interface
+
+The interface is written in Slint and has three layers. The rule between them is that each layer knows only the one below.
+
+```mermaid
+flowchart TD
+    subgraph shell [Shell of the platform]
+        fluent[Fluent: Launcher, CommandBar, Display, StatusBar, ToolsDrawer]
+        m3e[Material 3 Expressive, future]
+        glass[Liquid Glass, future]
+    end
+    subgraph contract [Contract in ui/state]
+        machine[MachineState]
+        launcher[LauncherState]
+        tools[ToolsState]
+    end
+    subgraph logic [Rust view models]
+        session[Session]
+        launchlogic[Launcher and Profile]
+        toollogic[Tools, CodeView and MemoryView]
+    end
+    fluent --> contract
+    m3e -.-> contract
+    glass -.-> contract
+    session <--> machine
+    launchlogic <--> launcher
+    toollogic <--> tools
+    logic --> core[rustapple-core]
+```
+
+The contract consists of Slint globals. They hold the data to show and the callbacks for what the user can do, in terms of the emulator: which disk is in a drive, which registers have changed, start this profile. They contain no colour, size or position. The Rust side fills in the data and answers the callbacks, and never touches a visible element. A test makes sure that the contract does not import anything from a shell (REQ-UI-019).
+
+The shell decides everything about appearance: which controls exist, where they are, and how one view turns into another. The state that belongs only to the appearance, such as whether the information panel is open, stays in the shell.
+
+`Display` works in device pixels and scales without smoothing. By default it uses the largest 4:3 picture that fits. With whole-number scaling it uses the largest whole multiple of the framebuffer, whose lines are always drawn twice as high as its dots are wide.
+
+Typing belongs to the emulated machine. The command bar and the buttons of the tools never take the keyboard focus. Text fields do, and a click on the display gives it back. Shortcuts are function keys, because every letter with Control means something to the machine.
+
+## Design languages
+
+The interface should feel at home on each platform, and the platforms disagree about what that means. One neutral look would be foreign everywhere. The project therefore plans one shell for each of three design languages, all on the same contract (REQ-UI-019).
+
+Desktop systems use Fluent. This shell exists and serves Linux, Windows and macOS. Surfaces lie in quiet layers separated by small steps in brightness and hairlines, controls are compact because a mouse is precise, and colour is reserved for the accent and the state. The accent and the light or dark appearance follow the user's desktop. `Theme` holds these decisions as tokens, and no component contains colours of its own except for lights that imitate hardware.
+
+Android will use Material 3 Expressive. The launcher becomes a list of large cards with a prominent start button, profiles move to the first screen, and the developer tools open as a sheet from the bottom. Colours come from the user's wallpaper through the system's dynamic colour, shapes are rounder, and movement uses springs instead of fixed durations. Touch targets are at least 48 units high.
+
+iOS will use Liquid Glass. Controls float over the picture on translucent material and make room when they are not needed, so the display fills the screen. The launcher becomes a navigation stack with grouped lists, and the tools appear in a sheet that can rest at half height. Slint cannot sample what lies behind a surface the way the system does, so the first version will approximate the material with tinted translucent layers. If that is not convincing, the bars can be native views above the Slint surface, which the contract allows because it does not care who draws.
+
+All shells keep what makes the emulator itself: the logo, the sharp picture, the words used for actions and errors, and the behaviour behind them.
 
 ## Adding mobile frontends
 
 A `rustapple-mobile` crate will sit beside the desktop crate and depend on the same core. It will supply its own `InputSource`, fed by an on-screen keyboard and touch controls, and its own `AudioOutput`. It will use the platform's document picker, and it must pause the machine when the system sends the application to the background. None of this requires a change in the core (REQ-PLAT-003).
 
-The Slint files are arranged with sharing in mind. The components in `crates/rustapple-desktop/ui/components` do not depend on the main window, which arranges them for a desktop. When the mobile crate is started, the components will move to a `rustapple-ui` crate, together with the code that turns a `FrameBuffer` into a Slint image, and each frontend will keep only its own window layout. Creating that crate now would mean guessing what the mobile layout needs.
+Three things will move out of the desktop crate when the mobile crate is started: the contract in `ui/state`, the Rust code that fills it, and the conversion of a `FrameBuffer` to a Slint image. They will form a crate that both frontends use, while each keeps its shell, its file dialogs and its sound output. The split is prepared, since the contract already stands alone. Creating the crate before it has a second user would mean guessing at details such as how a mobile system stores the files it has been given.
 
 Slint supports Android through an activity backend and iOS through its winit backend. Both start the program differently from a desktop system, so the entry point stays in the frontend crate.
 
