@@ -231,6 +231,52 @@ impl SystemBus {
             _ => self.floating_bus(),
         }
     }
+
+    /// Reads what the processor would see at an address, without any side
+    /// effect (REQ-DEBUG-005).
+    ///
+    /// A real read can clear the keyboard strobe, click the speaker or move a
+    /// disk head. Switches that only report their state are shown as they are.
+    /// The rest of the input and output range has no lasting contents and reads
+    /// as zero.
+    pub fn peek(&self, address: u16) -> u8 {
+        match address {
+            0xC000..=0xC00F => self.keyboard.read(),
+            0xC011..=0xC01F if self.is_iie => self.read_status(address),
+            0xC010..=0xC0FF => 0,
+            0xC100..=0xCFFF => {
+                let slot3_firmware = !self.banks.slot3_rom && address >> 8 == 0xC3;
+                let expansion_firmware = self.firmware_expansion && address >= 0xC800;
+                if self.is_iie && (self.banks.internal_rom || slot3_firmware || expansion_firmware)
+                {
+                    self.memory.rom().read_firmware(address)
+                } else if address < 0xC800 {
+                    self.card_rom(usize::from(address >> 8 & 0x07), address as u8)
+                        .unwrap_or(0)
+                } else {
+                    0
+                }
+            }
+            _ => {
+                let bank = self.banks.read_bank(address, self.display);
+                self.memory.read(bank, address)
+            }
+        }
+    }
+
+    /// Changes RAM from outside and says whether the address holds the value
+    /// now (REQ-DEBUG-005, REQ-UI-018).
+    ///
+    /// The input and output range is left alone, so that a tool cannot start a
+    /// device by accident. ROM does not change either.
+    pub fn poke(&mut self, address: u16, value: u8) -> bool {
+        if (0xC000..=0xCFFF).contains(&address) {
+            return false;
+        }
+        let bank = self.banks.write_bank(address, self.display);
+        self.memory.write(bank, address, value);
+        self.peek(address) == value
+    }
 }
 
 impl Bus for SystemBus {
@@ -480,5 +526,24 @@ mod tests {
         assert!(!bus.disk.is_spinning());
         bus.read(0xC0D9);
         assert!(bus.disk.is_spinning());
+    }
+
+    /// Checks that peeking disturbs nothing and that poking changes only RAM
+    /// (REQ-DEBUG-005).
+    #[test]
+    fn tools_do_not_disturb_the_machine() {
+        let mut bus = bus();
+        bus.keyboard.press(b'A');
+        for address in 0..=0xFFFF {
+            bus.peek(address);
+        }
+        assert_eq!(bus.read(0xC000), b'A' | 0x80);
+        assert!(bus.display.text && !bus.disk.is_spinning());
+
+        assert!(bus.poke(0x0300, 0xEA));
+        assert_eq!(bus.peek(0x0300), 0xEA);
+        assert!(!bus.poke(0xC050, 1));
+        assert!(!bus.poke(0xF000, 1));
+        assert!(bus.display.text);
     }
 }
