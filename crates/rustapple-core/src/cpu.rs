@@ -24,6 +24,34 @@ pub trait Bus {
     }
 }
 
+/// The processor status register, commonly called P (REQ-CORE-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Status {
+    /// Set when an addition carries or a subtraction does not borrow.
+    pub carry: bool,
+    /// Set when the last result was zero.
+    pub zero: bool,
+    /// Set while maskable interrupts are blocked.
+    pub interrupt_disable: bool,
+    /// Set while arithmetic works in binary coded decimal.
+    pub decimal: bool,
+    /// Set when signed arithmetic overflows.
+    pub overflow: bool,
+    /// Copy of bit 7 of the last result.
+    pub negative: bool,
+}
+
+impl Status {
+    /// Sets the zero and negative flags from a result (REQ-CORE-001).
+    ///
+    /// Most instructions that load or compute a value do this.
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn set_zero_negative(&mut self, value: u8) {
+        self.zero = value == 0;
+        self.negative = value & 0x80 != 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,5 +78,16 @@ mod tests {
         bus.write(0xFFFF, 0x34);
         bus.write(0x0000, 0x12);
         assert_eq!(bus.read_word(0xFFFF), 0x1234);
+    }
+
+    /// Checks the zero and negative flags for zero, positive and negative
+    /// values (REQ-CORE-001).
+    #[test]
+    fn flags_follow_the_result() {
+        for (value, zero, negative) in [(0, true, false), (1, false, false), (0x80, false, true)] {
+            let mut status = Status::default();
+            status.set_zero_negative(value);
+            assert_eq!((status.zero, status.negative), (zero, negative));
+        }
     }
 }
