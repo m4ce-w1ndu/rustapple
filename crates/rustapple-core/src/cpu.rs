@@ -56,6 +56,35 @@ impl Status {
         self.zero = value == 0;
         self.negative = value & 0x80 != 0;
     }
+
+    /// Packs the flags into the byte that is pushed on the stack
+    /// (REQ-CORE-001).
+    ///
+    /// Bit 5 has no flag and is always set. Bit 4 is not stored in the chip
+    /// either. It only tells a handler whether BRK or PHP pushed the byte, and
+    /// not a hardware interrupt.
+    fn to_byte(self, from_instruction: bool) -> u8 {
+        u8::from(self.carry)
+            | u8::from(self.zero) << 1
+            | u8::from(self.interrupt_disable) << 2
+            | u8::from(self.decimal) << 3
+            | u8::from(from_instruction) << 4
+            | 1 << 5
+            | u8::from(self.overflow) << 6
+            | u8::from(self.negative) << 7
+    }
+
+    /// Unpacks the flags from a byte pulled off the stack (REQ-CORE-001).
+    fn from_byte(byte: u8) -> Self {
+        Self {
+            carry: byte & 0x01 != 0,
+            zero: byte & 0x02 != 0,
+            interrupt_disable: byte & 0x04 != 0,
+            decimal: byte & 0x08 != 0,
+            overflow: byte & 0x40 != 0,
+            negative: byte & 0x80 != 0,
+        }
+    }
 }
 
 /// The processor models used in the Apple II family (REQ-CORE-001).
@@ -70,6 +99,9 @@ pub enum CpuVariant {
 
 /// Address of the vector that holds the first instruction's address.
 const RESET_VECTOR: u16 = 0xFFFC;
+
+/// Start of the page that holds the stack.
+const STACK_PAGE: u16 = 0x0100;
 
 /// Cycles from the end of a reset to the first instruction.
 const RESET_CYCLES: u32 = 7;
@@ -219,6 +251,23 @@ impl Cpu {
             0x90 => self.branch(bus, !self.status.carry),
             0xB0 => self.branch(bus, self.status.carry),
             0xF0 => self.branch(bus, self.status.zero),
+            // PHA, PLA, PHP and PLP
+            0x48 => {
+                self.push(bus, self.a);
+                3
+            }
+            0x68 => {
+                let value = self.pull(bus);
+                self.set_a(value) + 2
+            }
+            0x08 => {
+                self.push(bus, self.status.to_byte(true));
+                3
+            }
+            0x28 => {
+                self.status = Status::from_byte(self.pull(bus));
+                4
+            }
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -318,6 +367,18 @@ impl Cpu {
         self.y = value;
         self.status.set_zero_negative(value);
         2
+    }
+
+    /// Pushes a byte on the stack (REQ-CORE-001).
+    fn push(&mut self, bus: &mut impl Bus, value: u8) {
+        bus.write(STACK_PAGE | u16::from(self.sp), value);
+        self.sp = self.sp.wrapping_sub(1);
+    }
+
+    /// Pulls a byte off the stack (REQ-CORE-001).
+    fn pull(&mut self, bus: &mut impl Bus) -> u8 {
+        self.sp = self.sp.wrapping_add(1);
+        bus.read(STACK_PAGE | u16::from(self.sp))
     }
 }
 
@@ -566,5 +627,27 @@ mod tests {
             assert_eq!(cpu.step(&mut bus), Ok(2));
             assert_eq!(cpu.step(&mut bus), Ok(3));
         }
+    }
+
+    /// Checks that the flags survive a trip through the stack
+    /// (REQ-CORE-001).
+    #[test]
+    fn status_survives_push_and_pull() {
+        let (mut cpu, mut bus) = prepare(&[0x08, 0x28]);
+        let before = Status {
+            carry: true,
+            negative: true,
+            decimal: true,
+            ..Status::default()
+        };
+        cpu.status = before;
+        cpu.sp = 0x00;
+        assert_eq!(cpu.step(&mut bus), Ok(3));
+        assert_eq!(bus.read(0x0100), 0b1011_1001);
+        // The pointer wraps, so the stack never leaves page one.
+        assert_eq!(cpu.sp, 0xFF);
+        cpu.status = Status::default();
+        assert_eq!(cpu.step(&mut bus), Ok(4));
+        assert_eq!(cpu.status, before);
     }
 }
