@@ -141,31 +141,75 @@ impl DiskImage {
     }
 }
 
-/// One disk drive, which may hold a disk (REQ-DISK-002).
-///
-/// The head position and motor belong here too, and will be added with the
-/// controller that moves them (REQ-DISK-003).
+/// The innermost position of the head, in half tracks.
+const LAST_HALF_TRACK: u8 = (TRACKS as u8 - 1) * 2;
+
+/// One disk drive, which may hold a disk (REQ-DISK-002, REQ-DISK-003).
 #[derive(Debug, Clone, Default)]
 pub struct DiskDrive {
     disk: Option<DiskImage>,
+    /// Position of the head. Software uses every second one.
+    half_track: u8,
+    /// The encoded track under the head, or empty if it has to be read again.
+    track: Vec<u8>,
+    /// Index of the byte under the head.
+    position: usize,
 }
 
 impl DiskDrive {
     /// Inserts a disk and returns the one it replaces, if any
     /// (REQ-DISK-002).
     pub fn insert(&mut self, disk: DiskImage) -> Option<DiskImage> {
+        self.track.clear();
         self.disk.replace(disk)
     }
 
     /// Takes the disk out and returns it, leaving the drive empty
     /// (REQ-DISK-002, REQ-DISK-004).
     pub fn eject(&mut self) -> Option<DiskImage> {
+        self.track.clear();
         self.disk.take()
     }
 
     /// Returns the inserted disk, if any (REQ-DISK-002).
     pub fn disk(&self) -> Option<&DiskImage> {
         self.disk.as_ref()
+    }
+
+    /// Moves the head after a change of the stepper magnets (REQ-DISK-003).
+    ///
+    /// `magnets` has one bit for each of the four magnets. They sit half a
+    /// track apart, and the head moves towards one that is next to it. With
+    /// magnets on both sides, or none, it stays where it is.
+    #[allow(dead_code)]
+    fn step(&mut self, magnets: u8) {
+        let is_on = |position: u8| magnets & 1 << (position % 4) != 0;
+        let inward = is_on(self.half_track + 1);
+        // Adding three is the same as going back one, without going below zero.
+        let outward = is_on(self.half_track + 3);
+        let previous = self.half_track;
+        if inward && !outward && self.half_track < LAST_HALF_TRACK {
+            self.half_track += 1;
+        } else if outward && !inward {
+            // At track zero the head hits a stop.
+            self.half_track = self.half_track.saturating_sub(1);
+        }
+        if self.half_track / 2 != previous / 2 {
+            self.track.clear();
+        }
+    }
+
+    /// Turns the disk by one byte and returns what is under the head
+    /// (REQ-DISK-003).
+    #[allow(dead_code)]
+    fn next_byte(&mut self) -> Option<u8> {
+        let disk = self.disk.as_ref()?;
+        if self.track.is_empty() {
+            self.track = disk.track(usize::from(self.half_track / 2));
+        }
+        // Tracks can differ in length, so the position may be past the end.
+        self.position = (self.position + 1) % self.track.len();
+        Some(self.track[self.position])
     }
 }
 
@@ -228,5 +272,35 @@ mod tests {
         // At 300 turns a minute a track has room for about 6,380 disk bytes.
         let sectors = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
         assert!((6_200..6_500).contains(&sectors.track(0).len()));
+    }
+
+    /// Checks that switching the magnets in turn moves the head both ways and
+    /// that it stops at track zero (REQ-DISK-003).
+    #[test]
+    fn head_follows_the_magnets() {
+        let mut drive = DiskDrive::default();
+        for magnet in [1, 2, 3, 0] {
+            drive.step(1 << magnet);
+        }
+        assert_eq!(drive.half_track, 4);
+        for magnet in [3, 2, 1, 0, 3, 2] {
+            drive.step(1 << magnet);
+        }
+        assert_eq!(drive.half_track, 0);
+    }
+
+    /// Checks that the disk comes round again and that an empty drive reads
+    /// nothing (REQ-DISK-003).
+    #[test]
+    fn disk_turns_under_the_head() {
+        let mut drive = DiskDrive::default();
+        assert_eq!(drive.next_byte(), None);
+        let data = (0..232_960).map(|index| (index % 251) as u8).collect();
+        drive.insert(DiskImage::new(DiskFormat::Nibble, data).unwrap());
+        let first = drive.next_byte();
+        for _ in 1..NIBBLE_TRACK_SIZE {
+            drive.next_byte();
+        }
+        assert_eq!(drive.next_byte(), first);
     }
 }
