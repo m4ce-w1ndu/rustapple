@@ -16,6 +16,8 @@ pub struct SystemBus {
     pub display: DisplaySwitches,
     /// The keyboard latch.
     pub keyboard: KeyboardLatch,
+    /// The three push buttons, true while held down.
+    pub buttons: [bool; 3],
     /// The speaker.
     pub speaker: Speaker,
 }
@@ -28,6 +30,7 @@ impl SystemBus {
             memory: Memory::new(),
             display: DisplaySwitches::default(),
             keyboard: KeyboardLatch::default(),
+            buttons: [false; 3],
             speaker: Speaker::new(sample_rate),
         }
     }
@@ -56,6 +59,12 @@ impl Bus for SystemBus {
         self.touch(address);
         match address {
             0xC000..=0xC00F => self.keyboard.read(),
+            // A pressed button sets bit 7. Address bit 3 is not decoded, so
+            // the buttons appear a second time at $C069 to $C06B.
+            0xC061..=0xC063 | 0xC069..=0xC06B => {
+                let button = usize::from(address & 0x07) - 1;
+                if self.buttons[button] { 0x80 } else { 0x00 }
+            }
             _ => self.memory.read(address),
         }
     }
@@ -91,5 +100,16 @@ mod tests {
         assert_eq!(bus.read(0xC000), b'Z' | 0x80);
         bus.read(0xC010);
         assert_eq!(bus.read(0xC000), b'Z');
+    }
+
+    /// Checks that each button appears at its address and at its mirror
+    /// (REQ-CORE-010).
+    #[test]
+    fn buttons_set_bit_seven() {
+        let mut bus = SystemBus::new(44_100);
+        bus.buttons = [false, true, false];
+        for (address, expected) in [(0xC061, 0), (0xC062, 0x80), (0xC063, 0), (0xC06A, 0x80)] {
+            assert_eq!(bus.read(address), expected);
+        }
     }
 }
