@@ -5,7 +5,7 @@ use crate::cpu::{Cpu, CpuError, CpuVariant};
 use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::rom::{Model, SystemRom};
 use crate::timing::CYCLES_PER_FRAME;
-use crate::video::{FrameBuffer, draw_screen};
+use crate::video::{FRAME_HEIGHT, FrameBuffer, Screen, flash_phase};
 
 /// Settings chosen when a machine is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,12 +135,14 @@ impl Machine {
 
         self.run_frame_cycles()?;
 
-        draw_screen(
-            &mut self.frame,
-            &self.bus.memory,
-            self.bus.display,
-            self.frame_number,
-        );
+        let screen = Screen {
+            memory: &self.bus.memory,
+            switches: self.bus.display,
+            flash: flash_phase(self.frame_number),
+        };
+        for y in 0..FRAME_HEIGHT {
+            screen.draw_line(&mut self.frame, y);
+        }
         self.frame_number += 1;
         video.present(&self.frame);
 

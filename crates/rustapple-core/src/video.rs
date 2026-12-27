@@ -77,9 +77,6 @@ const LORES_COLOURS: [[u8; 3]; 16] = [
 /// Bytes of display memory shown on each line.
 pub(crate) const COLUMNS: usize = 40;
 
-/// Rows of text on the screen.
-const TEXT_ROWS: usize = 24;
-
 /// First of the four rows that show text in mixed mode.
 pub(crate) const MIXED_TEXT_START: usize = 20;
 
@@ -98,27 +95,129 @@ const GREEN: usize = 12;
 /// Frames between changes of flashing text, about a quarter of a second.
 const FLASH_FRAMES: u64 = 16;
 
-/// Draws the screen as the display switches select it (REQ-VIDEO-003).
-///
-/// `frame_number` controls the flashing characters.
-pub fn draw_screen(
-    frame: &mut FrameBuffer,
-    memory: &Memory,
-    switches: DisplaySwitches,
-    frame_number: u64,
-) {
-    let flash = frame_number / FLASH_FRAMES % 2 == 1;
-    for row in 0..TEXT_ROWS {
-        if switches.text || (switches.mixed && row >= MIXED_TEXT_START) {
-            draw_text_row(frame, memory, switches, row, flash);
-        } else if switches.hires {
-            for y in row * CELL_HEIGHT..(row + 1) * CELL_HEIGHT {
-                draw_hires_line(frame, memory, switches.page2, y);
-            }
+/// Says whether flashing text is in its light phase (REQ-VIDEO-003).
+pub fn flash_phase(frame_number: u64) -> bool {
+    frame_number / FLASH_FRAMES % 2 == 1
+}
+
+/// Colours of the dots on one line, as positions in the colour table.
+type Line = [usize; FRAME_WIDTH];
+
+/// Everything that decides what a line of the picture looks like
+/// (REQ-VIDEO-003).
+#[derive(Debug, Clone, Copy)]
+pub struct Screen<'a> {
+    /// The memory that holds the picture.
+    pub memory: &'a Memory,
+    /// The display switches in effect.
+    pub switches: DisplaySwitches,
+    /// Whether flashing text is in its light phase.
+    pub flash: bool,
+}
+
+impl Screen<'_> {
+    /// Draws one line of the picture (REQ-VIDEO-003).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `y` is outside the frame.
+    pub fn draw_line(&self, frame: &mut FrameBuffer, y: usize) {
+        let in_mixed_text = self.switches.mixed && y / CELL_HEIGHT >= MIXED_TEXT_START;
+        let line = if self.switches.text || in_mixed_text {
+            self.text_line(y)
+        } else if self.switches.hires {
+            self.hires_line(y)
         } else {
-            draw_lores_row(frame, memory, switches.page2, row);
+            self.lores_line(y)
+        };
+        for (x, colour) in line.into_iter().enumerate() {
+            frame.set_pixel(x, y, LORES_COLOURS[colour]);
         }
     }
+
+    /// Reads the 40 bytes that a line shows (REQ-VIDEO-003).
+    fn fetch(&self, address: u16) -> [u8; COLUMNS] {
+        let mut bytes = [0; COLUMNS];
+        for (byte, address) in bytes.iter_mut().zip(address..) {
+            *byte = self.memory.read(Bank::Main, address);
+        }
+        bytes
+    }
+
+    /// Draws a line of 40 column text (REQ-VIDEO-003).
+    fn text_line(&self, y: usize) -> Line {
+        let codes = self.fetch(text_row_address(self.switches.page2, y / CELL_HEIGHT));
+        let mut line = [BLACK; FRAME_WIDTH];
+        for (code, cell) in codes.into_iter().zip(line.chunks_mut(CELL_WIDTH * 2)) {
+            let bits = self.character(code).row(y % CELL_HEIGHT);
+            for (pixel, dots) in cell.chunks_mut(2).enumerate() {
+                if bits & (0x40 >> pixel) != 0 {
+                    dots.fill(WHITE);
+                }
+            }
+        }
+        line
+    }
+
+    /// Works out the look of a screen code on this model (REQ-VIDEO-003).
+    fn character(&self, code: u8) -> Character {
+        let is_iie = self.memory.rom().model().is_iie();
+        Character::decode(code, is_iie, self.switches.alternate_characters, self.flash)
+    }
+
+    /// Draws a line of lo-res blocks (REQ-VIDEO-003).
+    ///
+    /// Lo-res uses the memory of the text screen. Each byte is two blocks, with
+    /// the upper block in the low half of the byte.
+    fn lores_line(&self, y: usize) -> Line {
+        let bytes = self.fetch(text_row_address(self.switches.page2, y / CELL_HEIGHT));
+        let mut line = [BLACK; FRAME_WIDTH];
+        for (byte, cell) in bytes.into_iter().zip(line.chunks_mut(CELL_WIDTH * 2)) {
+            cell.fill(block_colour(byte, y));
+        }
+        line
+    }
+
+    /// Draws a hi-res line (REQ-VIDEO-003).
+    ///
+    /// Hi-res memory has no colours in it. They come from the way a television
+    /// reads the signal: a single lit pixel looks coloured, and its colour
+    /// depends on whether its column is even or odd. Bit 7 of a byte delays its
+    /// pixels a little, which gives a second pair of colours. Two lit neighbours
+    /// look white, and a dark pixel between two lit ones takes on their colour.
+    fn hires_line(&self, y: usize) -> Line {
+        let bytes = self.fetch(hires_line_address(self.switches.page2, y));
+        // Pixels go from the low bit up, the opposite of text. Positions
+        // outside the line count as dark, and -1 wraps to a value that is also
+        // outside.
+        let lit = |x: usize| x < HIRES_WIDTH && bytes[x / CELL_WIDTH] >> (x % CELL_WIDTH) & 1 != 0;
+        let hue = |x: usize| match (bytes[x / CELL_WIDTH] & 0x80 != 0, x.is_multiple_of(2)) {
+            (false, true) => PURPLE,
+            (false, false) => GREEN,
+            (true, true) => BLUE,
+            (true, false) => ORANGE,
+        };
+
+        let mut line = [BLACK; FRAME_WIDTH];
+        for (x, dots) in line.chunks_mut(2).enumerate() {
+            dots.fill(match (lit(x.wrapping_sub(1)), lit(x), lit(x + 1)) {
+                (false, true, false) => hue(x),
+                (_, true, _) => WHITE,
+                (true, false, true) => hue(x - 1),
+                (_, false, _) => BLACK,
+            });
+        }
+        line
+    }
+}
+
+/// Returns the lo-res colour of a byte on the given line (REQ-VIDEO-003).
+fn block_colour(byte: u8, y: usize) -> usize {
+    usize::from(if y % CELL_HEIGHT < CELL_HEIGHT / 2 {
+        byte & 0x0F
+    } else {
+        byte >> 4
+    })
 }
 
 /// Returns the address of a row of text or lo-res blocks (REQ-VIDEO-003).
@@ -129,60 +228,6 @@ pub fn draw_screen(
 pub(crate) fn text_row_address(page2: bool, row: usize) -> u16 {
     let base = if page2 { 0x0800 } else { 0x0400 };
     base + (row % 8 * 0x80 + row / 8 * COLUMNS) as u16
-}
-
-/// Draws one row of 40 characters (REQ-VIDEO-003).
-fn draw_text_row(
-    frame: &mut FrameBuffer,
-    memory: &Memory,
-    switches: DisplaySwitches,
-    row: usize,
-    flash: bool,
-) {
-    let is_iie = memory.rom().model().is_iie();
-    let address = text_row_address(switches.page2, row);
-    for column in 0..COLUMNS {
-        let code = memory.read(Bank::Main, address + column as u16);
-        let character = Character::decode(code, is_iie, switches.alternate_characters, flash);
-        for line in 0..CELL_HEIGHT {
-            let bits = character.row(line);
-            for pixel in 0..CELL_WIDTH {
-                let lit = bits & (0x40 >> pixel) != 0;
-                let colour = if lit { WHITE } else { BLACK };
-                let x = column * CELL_WIDTH + pixel;
-                draw_wide_pixel(frame, x, row * CELL_HEIGHT + line, colour);
-            }
-        }
-    }
-}
-
-/// Draws one pixel of a 280 pixel mode, which is two frame pixels wide
-/// (REQ-VIDEO-001, REQ-VIDEO-003).
-fn draw_wide_pixel(frame: &mut FrameBuffer, x: usize, y: usize, colour: usize) {
-    frame.set_pixel(x * 2, y, LORES_COLOURS[colour]);
-    frame.set_pixel(x * 2 + 1, y, LORES_COLOURS[colour]);
-}
-
-/// Draws one row of lo-res blocks (REQ-VIDEO-003).
-///
-/// Lo-res uses the memory of the text screen. Each byte is two blocks, with
-/// the upper block in the low half of the byte.
-fn draw_lores_row(frame: &mut FrameBuffer, memory: &Memory, page2: bool, row: usize) {
-    let address = text_row_address(page2, row);
-    for column in 0..COLUMNS {
-        let blocks = memory.read(Bank::Main, address + column as u16);
-        for line in 0..CELL_HEIGHT {
-            let colour = if line < CELL_HEIGHT / 2 {
-                blocks & 0x0F
-            } else {
-                blocks >> 4
-            };
-            for pixel in 0..CELL_WIDTH {
-                let x = column * CELL_WIDTH + pixel;
-                draw_wide_pixel(frame, x, row * CELL_HEIGHT + line, usize::from(colour));
-            }
-        }
-    }
 }
 
 /// Pixels on a hi-res line.
@@ -196,41 +241,6 @@ fn hires_line_address(page2: bool, y: usize) -> u16 {
     let base = if page2 { 0x4000 } else { 0x2000 };
     let row = y / 8;
     base + (y % 8 * 0x400 + row % 8 * 0x80 + row / 8 * COLUMNS) as u16
-}
-
-/// Draws one hi-res line (REQ-VIDEO-003).
-///
-/// Hi-res memory has no colours in it. They come from the way a television
-/// reads the signal: a single lit pixel looks coloured, and its colour depends
-/// on whether its column is even or odd. Bit 7 of a byte delays its pixels a
-/// little, which gives a second pair of colours. Two lit neighbours look white,
-/// and a dark pixel between two lit ones takes on their colour.
-fn draw_hires_line(frame: &mut FrameBuffer, memory: &Memory, page2: bool, y: usize) {
-    let address = hires_line_address(page2, y);
-    let mut bytes = [0; COLUMNS];
-    for (byte, address) in bytes.iter_mut().zip(address..) {
-        *byte = memory.read(Bank::Main, address);
-    }
-    // Pixels go from the low bit up, the opposite of text. Positions outside
-    // the line count as dark, and -1 wraps to a value that is also outside.
-    let lit = |x: usize| x < HIRES_WIDTH && bytes[x / CELL_WIDTH] >> (x % CELL_WIDTH) & 1 != 0;
-    let hue = |x: usize| match (bytes[x / CELL_WIDTH] & 0x80 != 0, x.is_multiple_of(2)) {
-        (false, true) => PURPLE,
-        (false, false) => GREEN,
-        (true, true) => BLUE,
-        (true, false) => ORANGE,
-    };
-
-    for x in 0..HIRES_WIDTH {
-        let (left, right) = (lit(x.wrapping_sub(1)), lit(x + 1));
-        let colour = match (left, lit(x), right) {
-            (false, true, false) => hue(x),
-            (_, true, _) => WHITE,
-            (true, false, true) => hue(x - 1),
-            (_, false, _) => BLACK,
-        };
-        draw_wide_pixel(frame, x, y, colour);
-    }
 }
 
 #[cfg(test)]
@@ -253,6 +263,18 @@ mod tests {
         frame.set_pixel(1, 1, [1, 2, 3]);
         let start = (560 + 1) * 4;
         assert_eq!(frame.as_bytes()[start..start + 4], [1, 2, 3, 0xFF]);
+    }
+
+    /// Draws every line of a screen on a colour monitor (REQ-MAINT-002).
+    fn draw_all(frame: &mut FrameBuffer, memory: &Memory, switches: DisplaySwitches, flash: bool) {
+        let screen = Screen {
+            memory,
+            switches,
+            flash,
+        };
+        for y in 0..FRAME_HEIGHT {
+            screen.draw_line(frame, y);
+        }
     }
 
     /// Returns the position in the colour table of a pixel of a 280 pixel mode
@@ -284,8 +306,8 @@ mod tests {
         memory.write(Bank::Main, 0x0401, 0x20);
         memory.write(Bank::Main, 0x0402, 0x60);
         let mut frame = FrameBuffer::new();
-        for (number, flashing) in [(0, BLACK), (FLASH_FRAMES, WHITE)] {
-            draw_screen(&mut frame, &memory, DisplaySwitches::default(), number);
+        for (flash, flashing) in [(false, BLACK), (true, WHITE)] {
+            draw_all(&mut frame, &memory, DisplaySwitches::default(), flash);
             assert_eq!(colour_at(&frame, 0, 0), BLACK);
             assert_eq!(colour_at(&frame, 7, 0), WHITE);
             assert_eq!(colour_at(&frame, 14, 0), flashing);
@@ -305,7 +327,7 @@ mod tests {
             ..DisplaySwitches::default()
         };
         let mut frame = FrameBuffer::new();
-        draw_screen(&mut frame, &memory, switches, 0);
+        draw_all(&mut frame, &memory, switches, false);
         assert_eq!(colour_at(&frame, 0, 3), 0x0D);
         assert_eq!(colour_at(&frame, 0, 4), 0x09);
         assert_eq!(colour_at(&frame, 0, 160), WHITE);
@@ -322,7 +344,7 @@ mod tests {
             ..DisplaySwitches::default()
         };
         let mut frame = FrameBuffer::new();
-        draw_screen(&mut frame, &memory, switches, 0);
+        draw_all(&mut frame, &memory, switches, false);
         frame
     }
 
