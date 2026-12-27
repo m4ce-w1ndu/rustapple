@@ -6,6 +6,7 @@
 
 pub mod bus;
 pub mod cpu;
+pub mod diagnostic;
 pub mod disk;
 pub mod display;
 pub mod host;
