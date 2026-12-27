@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/rustapple-core"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# Doc comments and safe code are project requirements (REQ-MAINT-001 and
+# REQ-MAINT-003), so the compiler checks them for every crate.
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

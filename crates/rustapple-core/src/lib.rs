@@ -1,0 +1,5 @@
+//! The Apple II emulation core.
+//!
+//! This crate emulates the machine and nothing else. It does not open windows,
+//! read files, play sound or look at the clock (REQ-PLAT-001). A frontend
+//! supplies those services and drives the core one video frame at a time.
