@@ -2,7 +2,7 @@
 
 use crate::banking::Bank;
 use crate::display::DisplaySwitches;
-use crate::font::{CELL_HEIGHT, CELL_WIDTH, glyph_row};
+use crate::font::{CELL_HEIGHT, CELL_WIDTH, Character};
 use crate::memory::Memory;
 
 /// Width of a frame in pixels (REQ-VIDEO-001).
@@ -110,7 +110,7 @@ pub fn draw_screen(
     let flash = frame_number / FLASH_FRAMES % 2 == 1;
     for row in 0..TEXT_ROWS {
         if switches.text || (switches.mixed && row >= MIXED_TEXT_START) {
-            draw_text_row(frame, memory, switches.page2, row, flash);
+            draw_text_row(frame, memory, switches, row, flash);
         } else if switches.hires {
             for y in row * CELL_HEIGHT..(row + 1) * CELL_HEIGHT {
                 draw_hires_line(frame, memory, switches.page2, y);
@@ -132,20 +132,23 @@ pub(crate) fn text_row_address(page2: bool, row: usize) -> u16 {
 }
 
 /// Draws one row of 40 characters (REQ-VIDEO-003).
-fn draw_text_row(frame: &mut FrameBuffer, memory: &Memory, page2: bool, row: usize, flash: bool) {
-    let address = text_row_address(page2, row);
+fn draw_text_row(
+    frame: &mut FrameBuffer,
+    memory: &Memory,
+    switches: DisplaySwitches,
+    row: usize,
+    flash: bool,
+) {
+    let is_iie = memory.rom().model().is_iie();
+    let address = text_row_address(switches.page2, row);
     for column in 0..COLUMNS {
         let code = memory.read(Bank::Main, address + column as u16);
-        let inverse = match code {
-            0x00..=0x3F => true,
-            0x40..=0x7F => flash,
-            0x80.. => false,
-        };
+        let character = Character::decode(code, is_iie, switches.alternate_characters, flash);
         for line in 0..CELL_HEIGHT {
-            let bits = glyph_row(code, line);
+            let bits = character.row(line);
             for pixel in 0..CELL_WIDTH {
                 let lit = bits & (0x40 >> pixel) != 0;
-                let colour = if lit != inverse { WHITE } else { BLACK };
+                let colour = if lit { WHITE } else { BLACK };
                 let x = column * CELL_WIDTH + pixel;
                 draw_wide_pixel(frame, x, row * CELL_HEIGHT + line, colour);
             }
