@@ -3,8 +3,10 @@
 use crate::bus::SystemBus;
 use crate::cpu::{Cpu, CpuError, CpuVariant};
 use crate::disk::DiskDrive;
+use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::memory::RomSizeError;
 use crate::timing::CYCLES_PER_FRAME;
+use crate::video::{FrameBuffer, draw_test_pattern};
 
 /// Settings chosen when a machine is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +43,9 @@ pub struct Machine {
     cycles: u64,
     /// The cycle count at which the current frame ends.
     frame_end: u64,
+    frame: FrameBuffer,
+    /// Frames completed since the machine was created.
+    frame_number: u64,
 }
 
 impl Machine {
@@ -59,6 +64,8 @@ impl Machine {
             drives: Default::default(),
             cycles: 0,
             frame_end: 0,
+            frame: FrameBuffer::new(),
+            frame_number: 0,
         };
         machine.reset();
         Ok(machine)
@@ -95,7 +102,6 @@ impl Machine {
     /// The end of the frame is a fixed point in time. If the last instruction
     /// passes it, the next frame starts late and is shorter, so no cycles are
     /// gained or lost.
-    #[cfg_attr(not(test), expect(dead_code))]
     fn run_frame_cycles(&mut self) -> Result<(), CpuError> {
         self.frame_end += u64::from(CYCLES_PER_FRAME);
         while self.cycles < self.frame_end {
@@ -104,11 +110,45 @@ impl Machine {
         }
         Ok(())
     }
+
+    /// Runs one video frame and exchanges input, picture and sound with the
+    /// host (REQ-CORE-008, REQ-PLAT-004).
+    ///
+    /// The picture is the test pattern until the display modes are written
+    /// (REQ-VIDEO-002, REQ-VIDEO-003).
+    ///
+    /// # Errors
+    ///
+    /// Returns the fault if the processor cannot continue (REQ-CORE-012). No
+    /// picture or sound is delivered for that frame.
+    pub fn run_frame(
+        &mut self,
+        input: &mut impl InputSource,
+        video: &mut impl VideoOutput,
+        audio: &mut impl AudioOutput,
+    ) -> Result<(), CpuError> {
+        let state = input.poll();
+        if let Some(key) = state.key {
+            self.bus.keyboard.press(key);
+        }
+        self.bus.buttons = state.buttons;
+
+        self.run_frame_cycles()?;
+
+        draw_test_pattern(&mut self.frame, self.frame_number);
+        self.frame_number += 1;
+        video.present(&self.frame);
+
+        audio.queue_samples(self.bus.speaker.samples());
+        self.bus.speaker.clear_samples();
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::InputState;
     use crate::memory::ROM_SIZE;
 
     /// Returns a machine whose ROM starts `program` at `$D000` on reset
@@ -145,5 +185,77 @@ mod tests {
         }
         let elapsed = machine.cycles() - start;
         assert!((1_703_000..1_703_003).contains(&elapsed));
+    }
+
+    /// A host without a screen or sound device that records what it receives.
+    #[derive(Default)]
+    struct HeadlessHost {
+        key: Option<u8>,
+        frames: usize,
+        samples: usize,
+    }
+
+    impl InputSource for HeadlessHost {
+        /// Returns the prepared key once (REQ-PLAT-004).
+        fn poll(&mut self) -> InputState {
+            InputState {
+                key: self.key.take(),
+                ..InputState::default()
+            }
+        }
+    }
+
+    impl VideoOutput for HeadlessHost {
+        /// Counts the frame (REQ-PLAT-004).
+        fn present(&mut self, _frame: &FrameBuffer) {
+            self.frames += 1;
+        }
+    }
+
+    impl AudioOutput for HeadlessHost {
+        /// Counts the samples (REQ-PLAT-004).
+        fn queue_samples(&mut self, samples: &[f32]) {
+            self.samples += samples.len();
+        }
+    }
+
+    /// Runs a program that copies the keyboard to the screen, and checks that
+    /// input, picture and sound all pass through (REQ-CORE-008,
+    /// REQ-CORE-009, REQ-PLAT-004).
+    #[test]
+    fn headless_frame_connects_the_host() {
+        // LDA $C000, STA $0400, JMP $D000
+        let mut machine = machine_with(&[0xAD, 0x00, 0xC0, 0x8D, 0x00, 0x04, 0x4C, 0x00, 0xD0]);
+        let mut input = HeadlessHost {
+            key: Some(b'A'),
+            ..HeadlessHost::default()
+        };
+        let mut video = HeadlessHost::default();
+        let mut audio = HeadlessHost::default();
+
+        machine
+            .run_frame(&mut input, &mut video, &mut audio)
+            .unwrap();
+
+        assert_eq!(machine.bus.memory.read(0x0400), 0xC1);
+        assert_eq!(video.frames, 1);
+        // One frame at 44.1 kHz is a little under 736 samples.
+        assert!((735..=737).contains(&audio.samples));
+    }
+
+    /// Checks that a fault ends the frame without a picture and that the
+    /// machine stays on the faulting instruction (REQ-CORE-012).
+    #[test]
+    fn fault_stops_the_frame() {
+        let mut machine = machine_with(&[0x02]);
+        let mut video = HeadlessHost::default();
+        let result = machine.run_frame(
+            &mut HeadlessHost::default(),
+            &mut video,
+            &mut HeadlessHost::default(),
+        );
+        assert!(result.is_err());
+        assert_eq!(video.frames, 0);
+        assert_eq!(machine.cpu.pc, 0xD000);
     }
 }
