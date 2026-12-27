@@ -2,8 +2,10 @@
 
 use std::fmt;
 
+use rustapple_core::assembler::Program;
 use rustapple_core::builtin::builtin_rom;
 use rustapple_core::cpu::CpuError;
+use rustapple_core::debugger::StopReason;
 use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
 use rustapple_core::machine::{Machine, MachineConfig};
 use rustapple_core::rom::{Model, SystemRom};
@@ -44,6 +46,10 @@ pub struct Emulator {
     is_builtin: bool,
     config: MachineConfig,
     state: RunState,
+    /// Why the debugger last stopped the machine, until it runs again.
+    stop_reason: Option<StopReason>,
+    /// The machine before the user's last experiment.
+    before_experiment: Option<Box<Machine>>,
 }
 
 impl Emulator {
@@ -56,6 +62,8 @@ impl Emulator {
             is_builtin: false,
             config,
             state: RunState::Running,
+            stop_reason: None,
+            before_experiment: None,
         }
     }
 
@@ -78,6 +86,8 @@ impl Emulator {
     /// A faulted machine stays as it is, because it cannot continue without a
     /// reset.
     pub fn toggle_pause(&mut self) {
+        self.stop_reason = None;
+        self.machine.debugger.cancel();
         self.state = match self.state {
             RunState::Running => RunState::Paused,
             RunState::Paused => RunState::Running,
@@ -88,7 +98,8 @@ impl Emulator {
     /// Runs one frame if the machine is running (REQ-CORE-008, REQ-UI-003).
     ///
     /// A processor fault changes the state to [`RunState::Faulted`]
-    /// (REQ-CORE-012, REQ-UI-005).
+    /// (REQ-CORE-012, REQ-UI-005). A breakpoint pauses the machine
+    /// (REQ-DEBUG-004).
     pub fn run_frame(
         &mut self,
         input: &mut impl InputSource,
@@ -98,8 +109,13 @@ impl Emulator {
         if self.state != RunState::Running {
             return;
         }
-        if let Err(fault) = self.machine.run_frame(input, video, audio) {
-            self.state = RunState::Faulted(fault);
+        match self.machine.run_frame(input, video, audio) {
+            Ok(None) => {}
+            Ok(Some(reason)) => {
+                self.state = RunState::Paused;
+                self.stop_reason = Some(reason);
+            }
+            Err(fault) => self.state = RunState::Faulted(fault),
         }
     }
 
@@ -129,8 +145,13 @@ impl Emulator {
             }
         }
         machine.monitor = self.machine.monitor;
+        for address in self.machine.debugger.breakpoints() {
+            machine.debugger.toggle_breakpoint(address);
+        }
         self.machine = machine;
         self.state = RunState::Running;
+        self.stop_reason = None;
+        self.before_experiment = None;
     }
 
     /// Puts a disk in a drive or installs a ROM (REQ-DISK-002, REQ-DISK-005,
@@ -218,6 +239,123 @@ impl Emulator {
         self.machine.refresh(video);
         self.machine.monitor
     }
+
+    /// Returns the machine, for tools that only look at it (REQ-DEBUG-005).
+    pub fn machine(&self) -> &Machine {
+        &self.machine
+    }
+
+    /// Returns why the debugger stopped the machine, if it did
+    /// (REQ-DEBUG-004, REQ-UI-016).
+    pub fn stop_reason(&self) -> Option<StopReason> {
+        self.stop_reason
+    }
+
+    /// Sets a breakpoint or removes it (REQ-DEBUG-004, REQ-UI-016).
+    pub fn toggle_breakpoint(&mut self, address: u16) -> bool {
+        self.machine.debugger.toggle_breakpoint(address)
+    }
+
+    /// Executes one instruction and leaves the machine paused (REQ-DEBUG-004,
+    /// REQ-UI-016).
+    ///
+    /// A running machine is paused first, without executing anything. A faulted
+    /// one stays as it is.
+    pub fn step_into(&mut self, video: &mut impl VideoOutput) {
+        self.stop_reason = None;
+        match self.state {
+            RunState::Running => self.state = RunState::Paused,
+            RunState::Paused => {
+                if let Err(fault) = self.machine.step() {
+                    self.state = RunState::Faulted(fault);
+                }
+                self.machine.refresh(video);
+            }
+            RunState::Faulted(_) => {}
+        }
+    }
+
+    /// Executes one instruction, and a subroutine call as a whole
+    /// (REQ-DEBUG-004, REQ-UI-016).
+    ///
+    /// A call can take any time, so the machine runs until it is over and the
+    /// window stays usable.
+    pub fn step_over(&mut self, video: &mut impl VideoOutput) {
+        if self.state == RunState::Paused && self.machine.step_over() {
+            self.stop_reason = None;
+            self.state = RunState::Running;
+        } else {
+            self.step_into(video);
+        }
+    }
+
+    /// Runs until the current subroutine returns (REQ-DEBUG-004, REQ-UI-016).
+    pub fn step_out(&mut self) {
+        if self.state == RunState::Paused {
+            self.stop_reason = None;
+            self.machine.step_out();
+            self.state = RunState::Running;
+        }
+    }
+
+    /// Writes an assembled program into memory (REQ-UI-018).
+    ///
+    /// The state before is kept, so that the user can go back to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first address that cannot be changed because it holds ROM or
+    /// a device. Nothing has changed then.
+    pub fn load_program(&mut self, program: &Program) -> Result<(), u16> {
+        let before = self.machine.clone();
+        for segment in &program.segments {
+            for (address, byte) in (segment.address..=0xFFFF).zip(&segment.bytes) {
+                if !self.machine.bus.poke(address, *byte) {
+                    self.machine = before;
+                    return Err(address);
+                }
+            }
+        }
+        // Several attempts in a row count as one experiment, so going back
+        // always leads to the state before the first.
+        self.before_experiment
+            .get_or_insert_with(|| Box::new(before));
+        Ok(())
+    }
+
+    /// Calls a routine and runs it, or stops at its first instruction
+    /// (REQ-DEBUG-004, REQ-UI-018).
+    pub fn call(&mut self, address: u16, run: bool) {
+        self.machine.call(address);
+        self.stop_reason = None;
+        self.state = if run {
+            RunState::Running
+        } else {
+            RunState::Paused
+        };
+    }
+
+    /// Goes back to the state before the first experiment and says whether
+    /// there was one (REQ-UI-018).
+    pub fn undo_experiment(&mut self, video: &mut impl VideoOutput) -> bool {
+        let Some(before) = self.before_experiment.take() else {
+            return false;
+        };
+        let monitor = self.machine.monitor;
+        self.machine = *before;
+        self.machine.monitor = monitor;
+        self.stop_reason = None;
+        if matches!(self.state, RunState::Faulted(_)) {
+            self.state = RunState::Paused;
+        }
+        self.machine.refresh(video);
+        true
+    }
+
+    /// Says whether there is an experiment to undo (REQ-UI-018).
+    pub fn has_experiment(&self) -> bool {
+        self.before_experiment.is_some()
+    }
 }
 
 impl fmt::Display for RunState {
@@ -234,7 +372,9 @@ impl fmt::Display for RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustapple_core::assembler::assemble;
     use rustapple_core::banking::Bank;
+    use rustapple_core::cpu::CpuVariant;
     use rustapple_core::disk::{DiskFormat, DiskImage};
     use rustapple_core::host::InputState;
     use rustapple_core::rom::MAIN_ROM_SIZE;
@@ -390,5 +530,48 @@ mod tests {
         assert_eq!(emulator.next_monitor(&mut video), Monitor::Green);
         assert_eq!(emulator.next_monitor(&mut video), Monitor::Amber);
         assert_eq!(emulator.next_monitor(&mut video), Monitor::Colour);
+    }
+
+    /// Checks that a program can be loaded, stepped through and undone, and
+    /// that ROM is refused (REQ-DEBUG-004, REQ-UI-018).
+    #[test]
+    fn experiments_can_be_undone() {
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let mut video = FrameCounter::default();
+        let load = |source| assemble(CpuVariant::Nmos6502, source).unwrap();
+        emulator
+            .load_program(&load(" lda #7\n sta $10\n rts"))
+            .unwrap();
+        emulator.call(0x0300, false);
+        emulator.step_into(&mut video);
+        assert_eq!(emulator.machine().cpu.a, 7);
+        assert_eq!(emulator.machine().cpu.pc, 0x0302);
+
+        emulator.load_program(&load(" nop")).unwrap();
+        assert!(emulator.undo_experiment(&mut video));
+        assert_eq!(emulator.machine().bus.peek(0x0300), 0);
+        assert!(!emulator.undo_experiment(&mut video));
+
+        let rom = load(" .org $E000\n nop");
+        assert_eq!(emulator.load_program(&rom), Err(0xE000));
+        assert!(!emulator.has_experiment());
+    }
+
+    /// Checks that a breakpoint pauses the machine and survives a restart
+    /// (REQ-DEBUG-004, REQ-UI-016).
+    #[test]
+    fn breakpoints_pause() {
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let address = emulator.machine().cpu.pc + 1;
+        emulator.toggle_breakpoint(address);
+        for _ in 0..2 {
+            assert_eq!(frames_shown(&mut emulator), 1);
+            assert_eq!(emulator.state(), RunState::Paused);
+            assert_eq!(
+                emulator.stop_reason(),
+                Some(StopReason::Breakpoint(address))
+            );
+            emulator.restart();
+        }
     }
 }
