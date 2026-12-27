@@ -226,7 +226,7 @@ impl Session {
         window.set_can_run(!matches!(state, RunState::Faulted(_)));
         window.set_state(slint::format!("{state}"));
         window.set_message(state.explanation().into());
-        window.set_model(slint::format!("{}", self.emulator.model()));
+        window.set_model(self.emulator.model_name().into());
         if state != RunState::Running {
             window.set_speed(SharedString::new());
         }

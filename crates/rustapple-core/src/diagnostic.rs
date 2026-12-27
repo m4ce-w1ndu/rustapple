@@ -32,7 +32,7 @@ const MESSAGE: [&str; 4] = [
     "RUSTAPPLE II",
     "",
     "NO SYSTEM ROM IS LOADED.",
-    "CHOOSE LOAD ROM TO START THE COMPUTER.",
+    "CLICK ROM ABOVE TO CHOOSE A FILE.",
 ];
 
 /// Offset in the ROM of the screen that the program copies.

@@ -39,6 +39,8 @@ pub struct Emulator {
     machine: Machine,
     /// The system ROM, kept for when the machine is switched on again.
     rom: SystemRom,
+    /// Whether `rom` is the start screen instead of a real system ROM.
+    is_diagnostic: bool,
     config: MachineConfig,
     state: RunState,
 }
@@ -50,6 +52,7 @@ impl Emulator {
         Self {
             machine: Machine::new(config, rom.clone()),
             rom,
+            is_diagnostic: false,
             config,
             state: RunState::Running,
         }
@@ -58,7 +61,10 @@ impl Emulator {
     /// Creates a machine that runs the built-in diagnostic ROM
     /// (REQ-MAINT-004).
     pub fn with_diagnostic_rom(config: MachineConfig) -> Self {
-        Self::new(config, diagnostic_rom())
+        Self {
+            is_diagnostic: true,
+            ..Self::new(config, diagnostic_rom())
+        }
     }
 
     /// Returns the run state (REQ-UI-005).
@@ -135,6 +141,7 @@ impl Emulator {
             }
             Media::SystemRom(rom) => {
                 self.rom = rom;
+                self.is_diagnostic = false;
                 self.restart();
                 "System ROM loaded.".to_owned()
             }
@@ -164,9 +171,19 @@ impl Emulator {
         }
     }
 
-    /// Returns the model being emulated (REQ-CORE-005, REQ-UI-005).
+    /// Returns the model being emulated (REQ-CORE-005, REQ-UI-006).
     pub fn model(&self) -> Model {
         self.machine.model()
+    }
+
+    /// Names the model for the status bar, or says that there is no system ROM
+    /// (REQ-CORE-005, REQ-UI-005).
+    pub fn model_name(&self) -> String {
+        if self.is_diagnostic {
+            "No system ROM".to_owned()
+        } else {
+            self.model().to_string()
+        }
     }
 
     /// Returns the processor cycles executed since the machine was switched on
@@ -327,8 +344,10 @@ mod tests {
 
         emulator.load(Media::DiskRom(vec![7; 256]), 0);
         assert_eq!(emulator.machine.bus.disk.read_boot_rom(0), 7);
+        assert_eq!(emulator.model_name(), "No system ROM");
         emulator.load(Media::SystemRom(faulty_rom()), 0);
         assert_eq!(emulator.machine.cpu.pc, 0xD2D2);
+        assert_eq!(emulator.model_name(), "Apple II Plus");
     }
 
     /// Checks that ejecting empties only the chosen drive (REQ-UI-004).
