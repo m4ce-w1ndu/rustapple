@@ -10,6 +10,7 @@
 
 pub mod assembler;
 pub mod banking;
+pub mod builtin;
 pub mod bus;
 pub mod cpu;
 pub mod diagnostic;

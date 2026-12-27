@@ -108,7 +108,7 @@ Status: planned.
 
 The core shall include a system ROM written for this project, so that the machine is useful without an Apple ROM. It shall start an integer BASIC with line editing, variables, loops, subroutines, lo-res graphics and access to memory and machine code. The usual entry points for printing, reading keys and clearing the screen shall sit at the addresses that Apple's ROMs use, so that small machine code programs run on either.
 
-Status: planned.
+Status: implemented. Numbers are whole and have 16 bits. There are no string variables or arrays, and programs cannot be saved to disk.
 
 ## Video
 
@@ -146,7 +146,7 @@ Status: implemented.
 
 The built-in ROM shall show the RustApple II logo in hi-res graphics when the machine is switched on, and a smaller logo made of text blocks above the first BASIC prompt.
 
-Status: planned.
+Status: implemented.
 
 ## Disk
 
@@ -302,19 +302,19 @@ Status: planned.
 
 The core shall describe every instruction of the 6502 and 65C02 as data: its name, addressing mode, length and a short explanation. Tools use this description, and tests check it against the processor.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-DEBUG-002: Disassembler
 
 The core shall turn bytes in memory into assembly text without disturbing the machine.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-DEBUG-003: Assembler
 
 The core shall translate assembly source with labels, expressions and data directives into bytes, and report errors with their line. The built-in ROM is assembled from source with it.
 
-Status: planned.
+Status: implemented.
 
 ### REQ-DEBUG-004: Stepping and breakpoints
 
