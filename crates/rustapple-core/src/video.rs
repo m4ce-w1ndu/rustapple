@@ -49,6 +49,57 @@ impl Default for FrameBuffer {
     }
 }
 
+/// Approximate RGB values of the sixteen lo-res colours, in hardware order.
+const LORES_COLOURS: [[u8; 3]; 16] = [
+    [0x00, 0x00, 0x00], // Black
+    [0xE3, 0x1E, 0x60], // Magenta
+    [0x60, 0x4E, 0xBD], // Dark blue
+    [0xFF, 0x44, 0xFD], // Purple
+    [0x00, 0xA3, 0x60], // Dark green
+    [0x9C, 0x9C, 0x9C], // Grey 1
+    [0x14, 0xCF, 0xFD], // Medium blue
+    [0xD0, 0xC3, 0xFF], // Light blue
+    [0x60, 0x72, 0x03], // Brown
+    [0xFF, 0x6A, 0x3C], // Orange
+    [0x9C, 0x9C, 0x9C], // Grey 2
+    [0xFF, 0xA0, 0xD0], // Pink
+    [0x14, 0xF5, 0x3C], // Light green
+    [0xD0, 0xDD, 0x8D], // Yellow
+    [0x72, 0xFF, 0xD0], // Aqua
+    [0xFF, 0xFF, 0xFF], // White
+];
+
+/// Draws the test pattern for the given frame number (REQ-VIDEO-002).
+///
+/// The upper part shows the sixteen lo-res colours. The lower part shows a
+/// checkerboard of 280-mode pixels, which turns uneven or blurred if a frontend
+/// scales badly. The white bar between them moves with the frame number, so a
+/// paused machine is easy to tell from a running one.
+pub fn draw_test_pattern(frame: &mut FrameBuffer, frame_number: u64) {
+    const BARS_END: usize = 128;
+    const MARKER_END: usize = 136;
+    const MARKER_WIDTH: usize = 28;
+
+    // The remainder is below 560, so it always fits.
+    let marker = (frame_number * 2 % FRAME_WIDTH as u64) as usize;
+    for y in 0..FRAME_HEIGHT {
+        for x in 0..FRAME_WIDTH {
+            let colour = if y < BARS_END {
+                LORES_COLOURS[x * LORES_COLOURS.len() / FRAME_WIDTH]
+            } else if y < MARKER_END {
+                // Measuring the distance with wrap-around lets the marker
+                // leave on the right and return on the left.
+                let distance = (x + FRAME_WIDTH - marker) % FRAME_WIDTH;
+                LORES_COLOURS[if distance < MARKER_WIDTH { 15 } else { 0 }]
+            } else {
+                // Two columns make one pixel of a 280 pixel mode.
+                LORES_COLOURS[if (x / 2 + y) % 2 == 0 { 15 } else { 0 }]
+            };
+            frame.set_pixel(x, y, colour);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,5 +114,19 @@ mod tests {
         frame.set_pixel(1, 1, [1, 2, 3]);
         let start = (560 + 1) * 4;
         assert_eq!(frame.as_bytes()[start..start + 4], [1, 2, 3, 0xFF]);
+    }
+
+    /// Checks that the pattern shows colour and changes between frames
+    /// (REQ-VIDEO-002).
+    #[test]
+    fn test_pattern_has_colour_and_motion() {
+        let mut first = FrameBuffer::new();
+        draw_test_pattern(&mut first, 0);
+        // The second of sixteen bars starts 35 pixels in and is magenta.
+        assert_eq!(first.as_bytes()[35 * 4..36 * 4], [0xE3, 0x1E, 0x60, 0xFF]);
+
+        let mut second = first.clone();
+        draw_test_pattern(&mut second, 1);
+        assert_ne!(first, second);
     }
 }
