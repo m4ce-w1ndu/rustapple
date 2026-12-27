@@ -119,6 +119,17 @@ impl Machine {
         Ok(())
     }
 
+    /// Draws one line into the frame (REQ-VIDEO-003).
+    fn draw_line(&mut self, y: usize) {
+        let screen = Screen {
+            memory: &self.bus.memory,
+            switches: self.bus.visible_display(),
+            flash: flash_phase(self.frame_number),
+            monitor: self.monitor,
+        };
+        screen.draw_line(&mut self.frame, y);
+    }
+
     /// Draws the lines that the video circuit has completed since the last
     /// call (REQ-VIDEO-004).
     ///
@@ -128,13 +139,7 @@ impl Machine {
         let frame_start = self.frame_end - u64::from(CYCLES_PER_FRAME);
         let finished = (self.cycles - frame_start) / u64::from(CYCLES_PER_LINE);
         while self.next_line < FRAME_HEIGHT && (self.next_line as u64) < finished {
-            let screen = Screen {
-                memory: &self.bus.memory,
-                switches: self.bus.visible_display(),
-                flash: flash_phase(self.frame_number),
-                monitor: self.monitor,
-            };
-            screen.draw_line(&mut self.frame, self.next_line);
+            self.draw_line(self.next_line);
             self.next_line += 1;
         }
     }
@@ -167,6 +172,18 @@ impl Machine {
         audio.queue_samples(self.bus.speaker.samples());
         self.bus.speaker.clear_samples();
         Ok(())
+    }
+
+    /// Draws the whole picture again from the current state and passes it on
+    /// (REQ-UI-011, REQ-VIDEO-005).
+    ///
+    /// This lets a frontend show a change of monitor while the machine is
+    /// paused. No time passes for the machine.
+    pub fn refresh(&mut self, video: &mut impl VideoOutput) {
+        for y in 0..FRAME_HEIGHT {
+            self.draw_line(y);
+        }
+        video.present(&self.frame);
     }
 }
 
@@ -309,5 +326,19 @@ mod tests {
         };
         assert!(!is_black(80));
         assert!(is_black(120));
+    }
+
+    /// Checks that a refresh shows a new monitor without running the machine
+    /// (REQ-UI-011).
+    #[test]
+    fn refresh_redraws_without_running() {
+        let mut machine = machine_with(&[]);
+        machine.monitor = Monitor::Amber;
+        let cycles = machine.cycles();
+        let mut video = HeadlessHost::default();
+        machine.refresh(&mut video);
+        assert_eq!((video.frames, machine.cycles()), (1, cycles));
+        // The first cell is an inverse @ sign, whose corner is lit.
+        assert_eq!(machine.frame.as_bytes()[..3], [0xFF, 0xB0, 0x20]);
     }
 }
