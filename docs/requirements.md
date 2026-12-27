@@ -154,13 +154,13 @@ Status: planned.
 
 ### REQ-UI-001: Slint window
 
-The user interface shall be built with Slint. The main window shall show the emulated display, a row of controls and a status line.
+The user interface shall be built with Slint. The main window shall show the emulated display, a toolbar and a status bar. The layout shall stay restrained, so that the display remains the centre of attention.
 
 Status: implemented.
 
 ### REQ-UI-002: Sharp scaling
 
-The display shall be scaled with nearest-neighbour filtering by whole multiples, and drawn at twice the height of the framebuffer so that the picture has the proportions of a real monitor.
+The display shall be scaled with nearest-neighbour filtering. By default it shall fill the space available at the 4:3 proportions of a real monitor. The user shall be able to choose whole-number scaling instead, where every pixel of the framebuffer has exactly the same size.
 
 Status: implemented.
 
@@ -178,13 +178,13 @@ Status: implemented.
 
 ### REQ-UI-005: Status and errors
 
-The window shall say whether the machine is running, and shall show any fault in words that the user can act on.
+The window shall say whether the machine is running, which model it is, how fast it runs, how many frames it shows each second and which disks are inserted. It shall show any fault in words that the user can act on.
 
 Status: implemented.
 
 ### REQ-UI-006: Host keyboard
 
-Host key presses shall be translated to the codes an Apple II Plus keyboard produces, including the Control key, Return, Escape and the left and right arrows.
+Host key presses shall be translated to the codes that the keyboard of the emulated model produces. The Apple II and II Plus have capital letters and two arrow keys. The Apple IIe adds lowercase letters, the remaining symbols, two more arrows, Tab and Delete.
 
 Status: implemented.
 
@@ -196,7 +196,7 @@ Status: implemented.
 
 ### REQ-UI-008: Sound
 
-The frontend shall play the speaker samples on the host's default audio device.
+The frontend shall play the speaker samples on the host's default audio device. The user shall be able to switch the sound off.
 
 Status: implemented.
 
@@ -208,9 +208,21 @@ Status: implemented.
 
 ### REQ-UI-010: Loading a ROM
 
-The user shall be able to load a system ROM and a Disk II ROM from files. The program shall also accept ROM and disk image files as command line arguments, so that a file can be opened with it directly.
+The user shall be able to load a system ROM and a Disk II ROM from files. The program shall also accept ROM and disk image files as command line arguments, so that a file can be opened with it directly, and shall load ROMs from a documented folder when it starts.
 
 Status: implemented. ROMs have to be chosen again each time the program starts, unless they are named on the command line.
+
+### REQ-UI-011: Choosing the monitor
+
+The user shall be able to switch between the monitor types of the core. The picture shall change at once, even while the machine is paused.
+
+Status: planned.
+
+### REQ-UI-012: Logo and program information
+
+The program shall have an original logo, used as the window icon and inside the window. An information panel shall show the logo, the version and the licenses, including the attribution that Slint's license asks for.
+
+Status: planned.
 
 ## Platforms
 
