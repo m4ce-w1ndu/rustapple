@@ -10,16 +10,27 @@ export component Display inherits Rectangle {
     // margin and slightly different proportions.
     in property <bool> integer-scaling;
 
+    // The size of the picture on a screen with square pixels, and the
+    // proportions of the monitor.
+    in property <length> picture-width: 560phx;
+    in property <length> picture-height: 384phx;
+    in property <float> proportions: 4 / 3;
+    // Whether the machine draws a pointer of its own (REQ-MAC-009).
+    in property <bool> hides-pointer;
+
     callback clicked();
+    // The pointer in parts of the picture, from 0 to 1.
+    callback pointer-moved(x: float, y: float);
+    callback pointer-button(pressed: bool);
 
     property <length> margin: 10px;
     property <length> available-width: self.width - 2 * self.margin;
     property <length> available-height: self.height - 2 * self.margin;
 
     // At scale 1 a framebuffer pixel is one device pixel wide and two high.
-    property <int> scale: max(1, floor(min(self.available-width / 560phx, self.available-height / 384phx)));
+    property <int> scale: max(1, floor(min(self.available-width / self.picture-width, self.available-height / self.picture-height)));
     // The largest picture with the proportions of a monitor.
-    property <length> fitted-height: floor(min(self.available-height, self.available-width * 3 / 4) / 1phx) * 1phx;
+    property <length> fitted-height: floor(min(self.available-height, self.available-width / self.proportions) / 1phx) * 1phx;
 
     background: Theme.stage;
     clip: true;
@@ -28,15 +39,35 @@ export component Display inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    Image {
+    picture := Image {
         source: root.frame;
-        width: root.integer-scaling ? root.scale * 560phx : round(root.fitted-height * 4 / 3 / 1phx) * 1phx;
-        height: root.integer-scaling ? root.scale * 384phx : root.fitted-height;
+        width: root.integer-scaling ? root.scale * root.picture-width : round(root.fitted-height * root.proportions / 1phx) * 1phx;
+        height: root.integer-scaling ? root.scale * root.picture-height : root.fitted-height;
         x: floor((parent.width - self.width) / 2phx) * 1phx;
         y: floor((parent.height - self.height) / 2phx) * 1phx;
         image-fit: fill;
         image-rendering: pixelated;
         accessible-role: image;
-        accessible-label: "Apple II display";
+        accessible-label: "Display of the machine";
+    }
+
+    pointer := TouchArea {
+        x: picture.x;
+        y: picture.y;
+        width: picture.width;
+        height: picture.height;
+        mouse-cursor: root.hides-pointer ? none : default;
+        pointer-event(event) => {
+            // The place comes first, so that a click happens there.
+            root.pointer-moved(clamp(self.mouse-x / self.width, 0, 1), clamp(self.mouse-y / self.height, 0, 1));
+            if (event.button == PointerEventButton.left) {
+                if (event.kind == PointerEventKind.down) {
+                    root.clicked();
+                    root.pointer-button(true);
+                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    root.pointer-button(false);
+                }
+            }
+        }
     }
 }

@@ -6,9 +6,10 @@ use rustapple_core::memory::MemorySize;
 use rustapple_core::slots::{CardKind, SLOT_COUNT};
 use slint::{ModelRc, SharedString, VecModel};
 
-use crate::launch::{Launch, Launched, file_name};
-use crate::profile::{DiskChanges, ModelChoice, Profile, ProfileStore, StartChoice};
-use crate::rom_folder::{DISK_ROM, SYSTEM_ROM};
+use crate::launch::{Launch, Started, file_name};
+use crate::macintosh::MEMORY_SIZES;
+use crate::profile::{Computer, DiskChanges, ModelChoice, Profile, ProfileStore, StartChoice};
+use crate::rom_folder::{DISK_ROM, MACINTOSH_ROM, SYSTEM_ROM};
 use crate::ui::{FileChoice, LauncherState, SlotView};
 
 /// The ways to start in the order of the cards (REQ-UI-013).
@@ -33,17 +34,20 @@ pub enum FileKind {
     Floppy(usize),
     /// The hard disk 0 or 1.
     Volume(usize),
+    /// The ROM of the Macintosh.
+    MacintoshRom,
 }
 
 impl FileKind {
     /// All files (REQ-UI-013).
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::SystemRom,
         Self::DiskRom,
         Self::Floppy(0),
         Self::Floppy(1),
         Self::Volume(0),
         Self::Volume(1),
+        Self::MacintoshRom,
     ];
 
     /// Names the file for the list and the file dialog (REQ-UI-013).
@@ -53,6 +57,7 @@ impl FileKind {
             Self::DiskRom => "Disk II ROM".to_owned(),
             Self::Floppy(drive) => format!("Floppy disk in drive {}", drive + 1),
             Self::Volume(unit) => format!("Hard disk {}", unit + 1),
+            Self::MacintoshRom => "Macintosh Plus ROM".to_owned(),
         }
     }
 }
@@ -147,6 +152,20 @@ impl Launcher {
         self.message.clear();
     }
 
+    /// Chooses the computer by its place in the row (REQ-UI-020).
+    ///
+    /// The name follows as long as the user has not typed one.
+    pub fn set_computer(&mut self, index: usize) {
+        let Some(computer) = Computer::ALL.get(index) else {
+            return;
+        };
+        if self.draft.name == self.draft.computer.usual_name() {
+            computer.usual_name().clone_into(&mut self.draft.name);
+        }
+        self.draft.computer = *computer;
+        self.message.clear();
+    }
+
     /// Chooses what to start from, by its place in the row (REQ-UI-013).
     ///
     /// The card that this needs is added if it is missing.
@@ -182,9 +201,21 @@ impl Launcher {
         }
     }
 
+    /// Says whether the profile describes a Macintosh (REQ-UI-020).
+    fn is_macintosh(&self) -> bool {
+        self.draft.computer == Computer::MacintoshPlus
+    }
+
     /// Chooses the memory by its place among the model's sizes (REQ-CORE-015,
-    /// REQ-UI-013).
+    /// REQ-MAC-004, REQ-UI-013).
     pub fn set_memory(&mut self, index: usize) {
+        if self.is_macintosh() {
+            if let Some(size) = MEMORY_SIZES.get(index) {
+                self.draft.macintosh_memory = size.bytes() >> 20;
+                self.message.clear();
+            }
+            return;
+        }
         if let Some(size) = MemorySize::choices(self.launch().model()).get(index) {
             self.draft.memory = size.kilobytes();
             self.message.clear();
@@ -219,6 +250,7 @@ impl Launcher {
             FileKind::DiskRom => &mut self.draft.disk_rom,
             FileKind::Floppy(drive) => &mut self.draft.floppies[drive],
             FileKind::Volume(unit) => &mut self.draft.volumes[unit],
+            FileKind::MacintoshRom => &mut self.draft.macintosh_rom,
         } = path;
         self.message.clear();
     }
@@ -232,12 +264,12 @@ impl Launcher {
         }
     }
 
-    /// Creates the machine (REQ-UI-013). If that fails, the reason is shown.
-    pub fn start(&mut self, sample_rate: u32) -> Option<Launched> {
-        match self.launch().start(sample_rate) {
-            Ok(launched) => {
+    /// Creates the machine (REQ-UI-013, REQ-UI-020). If that fails, the reason is shown.
+    pub fn start(&mut self, sample_rate: u32) -> Option<Started> {
+        match self.launch().start_any(sample_rate) {
+            Ok(started) => {
                 self.message.clear();
-                Some(launched)
+                Some(started)
             }
             Err(reason) => {
                 self.message = reason;
@@ -292,14 +324,30 @@ impl Launcher {
                 has(CardKind::HardDisk),
                 "A .hdv, .po or .2mg file".to_owned(),
             ),
+            FileKind::MacintoshRom => (
+                &self.draft.macintosh_rom,
+                true,
+                found(
+                    launch.macintosh_rom(),
+                    MACINTOSH_ROM,
+                    "From your own Macintosh Plus, 128 KB",
+                ),
+            ),
+        };
+        let is_used = match kind {
+            FileKind::MacintoshRom => self.is_macintosh(),
+            _ => !self.is_macintosh() && self.draft.start != StartChoice::Basic,
         };
         FileChoice {
             title: kind.title().into(),
             file: file_name(path).into(),
             hint: hint.into(),
             hard_disk: matches!(kind, FileKind::Volume(_)),
-            rom: matches!(kind, FileKind::SystemRom | FileKind::DiskRom),
-            needed: needed && self.draft.start != StartChoice::Basic,
+            rom: matches!(
+                kind,
+                FileKind::SystemRom | FileKind::DiskRom | FileKind::MacintoshRom
+            ),
+            needed: needed && is_used,
         }
     }
 
@@ -376,11 +424,38 @@ impl Launcher {
         };
         let kilobytes = memory.kilobytes();
         state.set_summary(slint::format!("{model}, {kilobytes} KB, starts {start}"));
+        state.set_macintosh(self.is_macintosh());
+        if self.is_macintosh() {
+            self.show_macintosh(state);
+        }
+    }
+
+    /// Replaces what is different for a Macintosh (REQ-MAC-004, REQ-UI-020).
+    fn show_macintosh(&self, state: &LauncherState<'_>) {
+        let size = self.draft.macintosh_memory();
+        let megabytes = size.bytes() >> 20;
+        state.set_memory_sizes(strings(
+            MEMORY_SIZES.map(|size| format!("{} MB", size.bytes() >> 20)),
+        ));
+        let position = MEMORY_SIZES.iter().position(|other| *other == size);
+        state.set_memory(position.map_or(-1, |index| index as i32));
+        state.set_memory_note(
+            match megabytes {
+                1 => "As it was sold. Enough for System 6",
+                2 => "Enough for System 7",
+                _ => "The most that a Macintosh Plus can hold",
+            }
+            .into(),
+        );
+        state.set_summary(slint::format!(
+            "Macintosh Plus, {megabytes} MB, without disks"
+        ));
     }
 }
 
 /// Fills in the lists that never change (REQ-UI-013).
 pub fn show_choices(state: &LauncherState<'_>) {
+    state.set_computers(strings(["Apple II", "Macintosh Plus"]));
     state.set_models(strings(
         ModelChoice::ALL.map(|model| model.model().to_string()),
     ));
@@ -479,5 +554,24 @@ mod tests {
         launcher.set_start(3);
         assert!(launcher.start(44_100).is_none());
         assert!(launcher.message.contains("system ROM"));
+    }
+
+    /// Checks that choosing a Macintosh changes the files, the memory and the
+    /// name, unless the user has given one (REQ-UI-020).
+    #[test]
+    fn computer_changes_the_settings() {
+        let mut launcher = launcher(Path::new("/no/such/folder"));
+        launcher.set_computer(1);
+        assert_eq!(launcher.draft().name, "Macintosh Plus");
+        launcher.set_memory(0);
+        assert_eq!(launcher.draft().macintosh_memory, 1);
+        assert_eq!(launcher.draft().memory, 0);
+        launcher.set_start(1);
+        let needed = FileKind::ALL.map(|kind| launcher.file(kind).needed);
+        assert_eq!(needed, [false, false, false, false, false, false, true]);
+        launcher.rename("Mine");
+        launcher.set_computer(0);
+        assert_eq!(launcher.draft().name, "Mine");
+        assert!(!launcher.file(FileKind::MacintoshRom).needed);
     }
 }

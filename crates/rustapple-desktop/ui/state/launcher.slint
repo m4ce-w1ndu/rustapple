@@ -33,6 +33,11 @@ export global LauncherState {
     // The outcome of saving or starting, if there is something to say.
     in property <string> message;
 
+    // The computers to choose from, and whether it is a Macintosh
+    // (REQ-UI-020).
+    in property <[string]> computers;
+    in property <bool> macintosh;
+
     // What to start from: 0 for BASIC, 1 for a floppy disk, 2 for a hard disk
     // and 3 for a ROM.
     in property <int> start;
@@ -66,6 +71,7 @@ export global LauncherState {
     callback delete-profile();
     callback rename(name: string);
 
+    callback select-computer(index: int);
     callback select-start(index: int);
     callback select-model(index: int);
     callback select-memory(index: int);

@@ -2,6 +2,7 @@
 
 use rustapple_core::host::VideoOutput;
 use rustapple_core::video::{FRAME_HEIGHT, FRAME_WIDTH, FrameBuffer};
+use rustapple_mac::video as mac_video;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 /// Holds the newest frame until the window collects it (REQ-PLAT-004).
@@ -15,6 +16,16 @@ impl FrameImage {
     /// (REQ-UI-001).
     pub fn take(&mut self) -> Option<Image> {
         self.latest.take()
+    }
+
+    /// Takes a picture of the Macintosh (REQ-MAC-007).
+    pub fn show_macintosh(&mut self, frame: &mac_video::Frame) {
+        let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            &frame.to_rgba(),
+            mac_video::WIDTH as u32,
+            mac_video::HEIGHT as u32,
+        );
+        self.latest = Some(Image::from_rgba8(buffer));
     }
 }
 

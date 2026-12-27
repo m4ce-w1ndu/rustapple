@@ -12,6 +12,9 @@ pub const SYSTEM_ROM: &str = "system.rom";
 /// Name of the Disk II controller's ROM in the folder.
 pub const DISK_ROM: &str = "disk2.rom";
 
+/// Name of the Macintosh Plus ROM in the folder.
+pub const MACINTOSH_ROM: &str = "macplus.rom";
+
 /// Returns the folder where the user keeps ROM files (REQ-UI-010).
 ///
 /// This is `rustapple-ii/roms` in the place that the operating system sets

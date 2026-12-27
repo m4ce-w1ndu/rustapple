@@ -22,6 +22,9 @@ export global MachineState {
     // The picture made by the core (REQ-VIDEO-001).
     in property <image> frame;
 
+    // Whether the machine is a Macintosh and not an Apple II (REQ-UI-020).
+    in property <bool> macintosh;
+
     // The state of the machine (REQ-UI-003, REQ-UI-005).
     in property <bool> running;
     in property <bool> faulted;
@@ -67,4 +70,11 @@ export global MachineState {
     // Called with the text of a key and the state of its modifiers. Returns
     // whether the machine took the key (REQ-UI-006).
     callback key-pressed(text: string, control: bool, meta: bool) -> bool;
+    callback key-released(text: string) -> bool;
+    // Called when the window no longer hears of released keys.
+    callback keys-lost();
+    // The place of the pointer in pixels of the picture, and the state of the
+    // mouse button (REQ-MAC-009).
+    callback pointer-moved(x: int, y: int);
+    callback pointer-button(pressed: bool);
 }

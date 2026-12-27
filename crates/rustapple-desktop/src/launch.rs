@@ -10,9 +10,10 @@ use rustapple_core::slots::{CardKind, StartFrom};
 
 use crate::disks::{Disks, FLOPPY_DRIVES};
 use crate::emulator::Emulator;
+use crate::macintosh::{Macintosh, read_rom};
 use crate::media::{Media, read_media};
-use crate::profile::{Profile, StartChoice};
-use crate::rom_folder::{DISK_ROM, SYSTEM_ROM};
+use crate::profile::{Computer, Profile, StartChoice};
+use crate::rom_folder::{DISK_ROM, MACINTOSH_ROM, SYSTEM_ROM};
 
 /// A machine that is ready to run, and the files that are in its drives
 /// (REQ-UI-013).
@@ -23,6 +24,15 @@ pub struct Launched {
     /// The files of the disks, first those in the floppy drives and then the
     /// hard disks.
     pub disks: Disks,
+}
+
+/// What the launcher has started (REQ-UI-020).
+#[derive(Debug)]
+pub enum Started {
+    /// An Apple II with its disks.
+    AppleII(Box<Launched>),
+    /// A Macintosh.
+    Macintosh(Box<Macintosh>),
 }
 
 /// A profile together with the folder where ROMs are looked for
@@ -51,6 +61,12 @@ impl Launch<'_> {
     /// REQ-UI-013).
     pub fn disk_rom(&self) -> Option<PathBuf> {
         self.chosen_or_found(&self.profile.disk_rom, DISK_ROM)
+    }
+
+    /// Returns the file with the ROM of the Macintosh, if there is one
+    /// (REQ-UI-010, REQ-UI-020).
+    pub fn macintosh_rom(&self) -> Option<PathBuf> {
+        self.chosen_or_found(&self.profile.macintosh_rom, MACINTOSH_ROM)
     }
 
     /// Returns the chosen file, or else the one in the ROM folder if it exists
@@ -90,6 +106,15 @@ impl Launch<'_> {
     /// quick enough to run after every change.
     pub fn problem(&self) -> Option<String> {
         let profile = self.profile;
+        if profile.computer == Computer::MacintoshPlus {
+            return match self.macintosh_rom() {
+                None => Some("Choose the ROM of a Macintosh Plus, a file of 128 KB.".to_owned()),
+                Some(path) if !path.is_file() => {
+                    Some(format!("{} cannot be found.", file_name(&path)))
+                }
+                Some(_) => None,
+            };
+        }
         if profile.start == StartChoice::Basic {
             return None;
         }
@@ -143,7 +168,25 @@ impl Launch<'_> {
         Some(message.to_owned())
     }
 
-    /// Reads all files and creates the machine (REQ-UI-013).
+    /// Creates the computer that the profile asks for (REQ-UI-020).
+    ///
+    /// # Errors
+    ///
+    /// Returns an explanation if something is missing or a file cannot be used.
+    pub fn start_any(&self, sample_rate: u32) -> Result<Started, String> {
+        if self.profile.computer == Computer::AppleIi {
+            let launched = self.start(sample_rate)?;
+            return Ok(Started::AppleII(Box::new(launched)));
+        }
+        if let Some(problem) = self.problem() {
+            return Err(problem);
+        }
+        let rom = read_rom(&self.macintosh_rom().unwrap_or_default())?;
+        let machine = Macintosh::new(self.profile.macintosh_memory(), sample_rate, rom);
+        Ok(Started::Macintosh(Box::new(machine)))
+    }
+
+    /// Reads all files and creates an Apple II (REQ-UI-013).
     ///
     /// # Errors
     ///
@@ -250,6 +293,12 @@ pub fn profile_for_files(files: &[PathBuf]) -> Result<Profile, String> {
         start: StartChoice::Rom,
         ..Profile::default()
     };
+    // The Macintosh has no disks yet, so its ROM says all there is to say.
+    if let Some(rom) = files.iter().find(|path| read_rom(path).is_ok()) {
+        profile.computer = Computer::MacintoshPlus;
+        profile.macintosh_rom.clone_from(rom);
+        return Ok(profile);
+    }
     let (mut floppies, mut volumes) = (0, 0);
     for path in files {
         let (list, count, start) = match read(path)? {
@@ -383,6 +432,42 @@ mod tests {
         let from_files = profile_for_files(&files).unwrap();
         assert_eq!(from_files.start, StartChoice::Floppy);
         assert_eq!(from_files.floppies, profile.floppies);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Checks that a Macintosh starts from the ROM folder and from the command
+    /// line, and that a wrong file is explained (REQ-MAC-003, REQ-UI-010,
+    /// REQ-UI-020).
+    #[test]
+    fn macintosh_needs_only_its_rom() {
+        let folder = std::env::temp_dir().join(format!("rustapple-mac-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let mut profile = Profile {
+            computer: Computer::MacintoshPlus,
+            macintosh_memory: 1,
+            ..Profile::default()
+        };
+        let start = |profile: &Profile| {
+            Launch {
+                profile,
+                rom_folder: Some(&folder),
+            }
+            .start_any(44_100)
+        };
+        assert!(start(&profile).unwrap_err().contains("128 KB"));
+        let rom = folder.join(MACINTOSH_ROM);
+        fs::write(&rom, crate::macintosh::tests::looping_rom()).unwrap();
+        let Ok(Started::Macintosh(mac)) = start(&profile) else {
+            panic!("the Macintosh should start");
+        };
+        assert_eq!(mac.megabytes(), 1);
+        let from_files = profile_for_files(std::slice::from_ref(&rom)).unwrap();
+        assert_eq!(from_files.computer, Computer::MacintoshPlus);
+        assert_eq!(from_files.macintosh_rom, rom);
+
+        profile.macintosh_rom = folder.join("other.bin");
+        fs::write(&profile.macintosh_rom, [0; 100]).unwrap();
+        assert!(start(&profile).unwrap_err().contains("not 100"));
         fs::remove_dir_all(folder).unwrap();
     }
 }

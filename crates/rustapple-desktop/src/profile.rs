@@ -8,10 +8,37 @@ use std::path::{Path, PathBuf};
 use rustapple_core::memory::MemorySize;
 use rustapple_core::rom::Model;
 use rustapple_core::slots::{CardKind, SLOT_COUNT, SlotLayout};
+use rustapple_mac::bus::MemorySize as MacMemorySize;
 use serde::{Deserialize, Serialize};
+
+use crate::macintosh::MEMORY_SIZES;
 
 /// Names a different profile folder.
 const FOLDER_VARIABLE: &str = "RUSTAPPLE_PROFILE_DIR";
+
+/// The computers that can be emulated (REQ-UI-020).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Computer {
+    /// A member of the Apple II family.
+    #[default]
+    AppleIi,
+    /// A Macintosh Plus.
+    MacintoshPlus,
+}
+
+impl Computer {
+    /// All computers in the order in which they are offered (REQ-UI-020).
+    pub const ALL: [Self; 2] = [Self::AppleIi, Self::MacintoshPlus];
+
+    /// Returns the name of a new profile (REQ-UI-020).
+    pub fn usual_name(self) -> &'static str {
+        match self {
+            Self::AppleIi => "RustApple BASIC",
+            Self::MacintoshPlus => "Macintosh Plus",
+        }
+    }
+}
 
 /// What a machine starts from (REQ-UI-013).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -78,6 +105,8 @@ impl ModelChoice {
 pub struct Profile {
     /// The name shown in the list.
     pub name: String,
+    /// Which computer it is. The next settings are for the Apple II.
+    pub computer: Computer,
     /// What to start from.
     pub start: StartChoice,
     /// The model for the built-in ROM. Other ROMs bring their own.
@@ -98,6 +127,10 @@ pub struct Profile {
     pub volumes: [PathBuf; 2],
     /// What to do when a program writes to a disk.
     pub disk_changes: DiskChanges,
+    /// The ROM of the Macintosh.
+    pub macintosh_rom: PathBuf,
+    /// Size of the Macintosh's memory in megabytes.
+    pub macintosh_memory: usize,
 }
 
 impl Default for Profile {
@@ -105,7 +138,8 @@ impl Default for Profile {
     /// controller (REQ-UI-013).
     fn default() -> Self {
         Self {
-            name: "RustApple BASIC".to_owned(),
+            name: Computer::default().usual_name().to_owned(),
+            computer: Computer::default(),
             start: StartChoice::default(),
             model: ModelChoice::default(),
             memory: 0,
@@ -116,6 +150,8 @@ impl Default for Profile {
             floppies: Default::default(),
             volumes: Default::default(),
             disk_changes: DiskChanges::default(),
+            macintosh_rom: PathBuf::new(),
+            macintosh_memory: 4,
         }
     }
 }
@@ -129,6 +165,15 @@ impl Profile {
             .copied()
             .find(|size| size.kilobytes() == self.memory)
             .unwrap_or(MemorySize::usual(model))
+    }
+
+    /// Returns the memory size of the Macintosh, or its largest one if the file
+    /// contains nonsense (REQ-MAC-004, REQ-UI-020).
+    pub fn macintosh_memory(&self) -> MacMemorySize {
+        MEMORY_SIZES
+            .into_iter()
+            .find(|size| size.bytes() == self.macintosh_memory << 20)
+            .unwrap_or_default()
     }
 
     /// Returns the cards in their slots (REQ-CORE-016, REQ-UI-013).
@@ -294,10 +339,15 @@ mod tests {
     /// harmless (REQ-UI-014).
     #[test]
     fn files_can_be_edited_by_hand() {
-        let profile: Profile = toml::from_str("name = \"x\"\nmemory = 5\ndisk_slot = 99").unwrap();
+        let profile: Profile =
+            toml::from_str("name = \"x\"\nmemory = 5\ndisk_slot = 99\nmacintosh_memory = 3")
+                .unwrap();
         assert_eq!(profile.memory_size(Model::AppleIIPlus), MemorySize::K64);
         assert_eq!(profile.memory_size(Model::AppleIIe), MemorySize::K128);
         assert_eq!(profile.slots(), SlotLayout::empty());
         assert_eq!(profile.start, StartChoice::Basic);
+        // Files from before the Macintosh do not name a computer.
+        assert_eq!(profile.computer, Computer::AppleIi);
+        assert_eq!(profile.macintosh_memory(), MacMemorySize::Four);
     }
 }

@@ -20,7 +20,7 @@ export { LauncherState, MachineState, ToolsState }
 export component MainWindow inherits Window {
     property <bool> about-visible;
 
-    title: "RustApple II";
+    title: "RustApple";
     icon: @image-url("../../../assets/logo.svg");
     background: Theme.window;
     // At this size the picture is exactly twice as high as its smallest form,
@@ -125,13 +125,13 @@ export component MainWindow inherits Window {
             MenuItem {
                 title: "Save All Changes";
                 shortcut: @keys(F4);
-                enabled: !LauncherState.visible;
+                enabled: !LauncherState.visible && !MachineState.macintosh;
                 activated => { MachineState.save-all(); }
             }
 
             MenuItem {
                 title: "Load a ROM...";
-                enabled: !LauncherState.visible;
+                enabled: !LauncherState.visible && !MachineState.macintosh;
                 activated => { MachineState.load-rom(); }
             }
         }
@@ -142,12 +142,14 @@ export component MainWindow inherits Window {
             MenuItem {
                 title: "Whole-Number Scaling";
                 checkable: true;
-                checked: MachineState.integer-scaling;
+                checked: MachineState.integer-scaling || MachineState.macintosh;
+                enabled: !MachineState.macintosh;
                 activated => { MachineState.integer-scaling = !MachineState.integer-scaling; }
             }
 
             Menu {
                 title: "Monitor";
+                enabled: !MachineState.macintosh;
 
                 for name[index] in MachineState.monitors: MenuItem {
                     title: name;
@@ -183,7 +185,7 @@ export component MainWindow inherits Window {
                 shortcut: @keys(F6);
                 checkable: true;
                 checked: ToolsState.panel == 1;
-                enabled: !LauncherState.visible;
+                enabled: !LauncherState.visible && !MachineState.macintosh;
                 activated => { ToolsState.panel = ToolsState.panel == 1 ? 0 : 1; }
             }
 
@@ -192,7 +194,7 @@ export component MainWindow inherits Window {
                 shortcut: @keys(F7);
                 checkable: true;
                 checked: ToolsState.panel == 2;
-                enabled: !LauncherState.visible;
+                enabled: !LauncherState.visible && !MachineState.macintosh;
                 activated => { ToolsState.panel = ToolsState.panel == 2 ? 0 : 2; }
             }
 
@@ -201,7 +203,7 @@ export component MainWindow inherits Window {
                 shortcut: @keys(F8);
                 checkable: true;
                 checked: ToolsState.panel == 3;
-                enabled: !LauncherState.visible;
+                enabled: !LauncherState.visible && !MachineState.macintosh;
                 activated => { ToolsState.panel = ToolsState.panel == 3 ? 0 : 3; }
             }
 
@@ -210,21 +212,21 @@ export component MainWindow inherits Window {
             MenuItem {
                 title: "Step Into";
                 shortcut: @keys(F11);
-                enabled: !LauncherState.visible && !MachineState.faulted;
+                enabled: !LauncherState.visible && !MachineState.faulted && !MachineState.macintosh;
                 activated => { ToolsState.step-into(); }
             }
 
             MenuItem {
                 title: "Step Over";
                 shortcut: @keys(F10);
-                enabled: !LauncherState.visible && !MachineState.faulted;
+                enabled: !LauncherState.visible && !MachineState.faulted && !MachineState.macintosh;
                 activated => { ToolsState.step-over(); }
             }
 
             MenuItem {
                 title: "Step Out";
                 shortcut: @keys(Shift + F11);
-                enabled: !LauncherState.visible && !MachineState.faulted && !MachineState.running;
+                enabled: !LauncherState.visible && !MachineState.faulted && !MachineState.running && !MachineState.macintosh;
                 activated => { ToolsState.step-out(); }
             }
         }
@@ -233,7 +235,7 @@ export component MainWindow inherits Window {
             title: "Help";
 
             MenuItem {
-                title: "About RustApple II";
+                title: "About RustApple";
                 role: MenuItemRole.about;
                 activated => { root.about-visible = true; }
             }
@@ -275,6 +277,14 @@ export component MainWindow inherits Window {
             }
             MachineState.key-pressed(event.text, event.modifiers.control, event.modifiers.meta) ? accept : reject
         }
+        key-released(event) => {
+            MachineState.key-released(event.text) ? accept : reject
+        }
+        changed has-focus => {
+            if (!self.has-focus) {
+                MachineState.keys-lost();
+            }
+        }
     }
 
     VerticalLayout {
@@ -286,7 +296,17 @@ export component MainWindow inherits Window {
             Display {
                 horizontal-stretch: 1;
                 frame: MachineState.frame;
-                integer-scaling: MachineState.integer-scaling;
+                // The Macintosh draws grey as a pattern of black and white dots,
+                // which shows stripes if some of them are larger than others.
+                integer-scaling: MachineState.integer-scaling || MachineState.macintosh;
+                picture-width: MachineState.macintosh ? 512phx : 560phx;
+                picture-height: MachineState.macintosh ? 342phx : 384phx;
+                proportions: MachineState.macintosh ? 512 / 342 : 4 / 3;
+                hides-pointer: MachineState.macintosh && MachineState.running;
+                pointer-moved(x, y) => {
+                    MachineState.pointer-moved(min(511, floor(x * 512)), min(341, floor(y * 342)));
+                }
+                pointer-button(pressed) => { MachineState.pointer-button(pressed); }
                 // Typing in one of the tools takes the keyboard away from the
                 // machine. A click on its picture gives it back.
                 clicked => { keys.focus(); }

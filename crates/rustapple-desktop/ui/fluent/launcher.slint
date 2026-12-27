@@ -63,14 +63,14 @@ component SideBar inherits Rectangle {
                 alignment: center;
 
                 Text {
-                    text: "RustApple II";
+                    text: "RustApple";
                     color: Theme.text;
                     font-size: Theme.subtitle-size;
                     font-weight: 600;
                 }
 
                 Text {
-                    text: "Apple II emulator";
+                    text: "Apple II and Macintosh";
                     color: Theme.text-muted;
                     font-size: Theme.small-text-size;
                 }
@@ -132,7 +132,7 @@ component SideBar inherits Rectangle {
 
             IconButton {
                 icon: @image-url("../icons/info.svg");
-                description: "About RustApple II";
+                description: "About RustApple";
                 clicked => { root.about(); }
             }
         }
@@ -249,9 +249,22 @@ export component Launcher inherits Rectangle {
                             }
                         }
 
-                        SectionTitle { text: "Start from"; }
+                        SettingRow {
+                            icon: @image-url("../icons/monitor.svg");
+                            title: "Computer";
+                            note: LauncherState.macintosh ? "Black and white, with a mouse. It cannot use disks yet."
+                                : "The II Plus and the IIe, with BASIC built in.";
 
-                        HorizontalLayout {
+                            Segments {
+                                choices: LauncherState.computers;
+                                current: LauncherState.macintosh ? 1 : 0;
+                                selected(index) => { LauncherState.select-computer(index); }
+                            }
+                        }
+
+                        if !LauncherState.macintosh: SectionTitle { text: "Start from"; }
+
+                        if !LauncherState.macintosh: HorizontalLayout {
                             spacing: 8px;
 
                             ChoiceCard {
@@ -287,9 +300,9 @@ export component Launcher inherits Rectangle {
                             }
                         }
 
-                        if LauncherState.start != 0: SectionTitle { text: "Files"; }
+                        if LauncherState.macintosh || LauncherState.start != 0: SectionTitle { text: "Files"; }
 
-                        if LauncherState.start != 0: VerticalLayout {
+                        if LauncherState.macintosh || LauncherState.start != 0: VerticalLayout {
                             // Files without a use take no room, so each row brings
                             // its own distance to the next.
                             spacing: 0px;
@@ -319,7 +332,7 @@ export component Launcher inherits Rectangle {
                             }
                         }
 
-                        if LauncherState.start != 0: SettingRow {
+                        if !LauncherState.macintosh && LauncherState.start != 0: SettingRow {
                             icon: @image-url("../icons/save.svg");
                             title: "When a program writes to a disk";
                             note: LauncherState.disk-changes == 0 ? "Ask before the image file is changed"
@@ -335,7 +348,7 @@ export component Launcher inherits Rectangle {
 
                         SectionTitle { text: "Machine"; }
 
-                        if LauncherState.start == 0: SettingRow {
+                        if !LauncherState.macintosh && LauncherState.start == 0: SettingRow {
                             icon: @image-url("../icons/monitor.svg");
                             title: "Model";
                             note: "A ROM of your own brings its model with it.";
@@ -360,9 +373,9 @@ export component Launcher inherits Rectangle {
                             }
                         }
 
-                        SectionTitle { text: "Expansion cards"; }
+                        if !LauncherState.macintosh: SectionTitle { text: "Expansion cards"; }
 
-                        SettingRow {
+                        if !LauncherState.macintosh: SettingRow {
                             icon: @image-url("../icons/disk.svg");
                             title: "Disk II controller";
                             note: "Two floppy drives. Software expects them in slot 6.";
@@ -375,7 +388,7 @@ export component Launcher inherits Rectangle {
                             }
                         }
 
-                        SettingRow {
+                        if !LauncherState.macintosh: SettingRow {
                             icon: @image-url("../icons/hard-disk.svg");
                             title: "Hard disk controller";
                             note: "Two ProDOS volumes. Slot 7 is the usual place.";
@@ -388,7 +401,7 @@ export component Launcher inherits Rectangle {
                             }
                         }
 
-                        HorizontalLayout {
+                        if !LauncherState.macintosh: HorizontalLayout {
                             spacing: 4px;
 
                             for slot in LauncherState.slots: SlotCell {

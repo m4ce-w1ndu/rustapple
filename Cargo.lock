@@ -3874,11 +3874,13 @@ version = "0.1.0"
 name = "rustapple-desktop"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "cpal",
  "dirs",
  "embed-resource",
  "rfd",
  "rustapple-core",
+ "rustapple-mac",
  "serde",
  "slint",
  "slint-build",

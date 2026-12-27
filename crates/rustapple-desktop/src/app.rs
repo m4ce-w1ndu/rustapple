@@ -20,8 +20,9 @@ use crate::emulator::{Emulator, RunState};
 use crate::fonts::code_font;
 use crate::inspector::parse_address;
 use crate::keyboard::{KeyQueue, translate};
-use crate::launch::{Launched, file_name, profile_for_files};
+use crate::launch::{Launched, Started, file_name, profile_for_files};
 use crate::launcher::{FileKind, Launcher, show_choices, strings};
+use crate::macintosh::{self, Macintosh};
 use crate::media::{Media, read_media};
 use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
@@ -73,7 +74,9 @@ enum Pending {
 
 /// Everything the window's callbacks share.
 struct Session {
+    /// The Apple II. While a Macintosh is used, an idle one takes its place.
     emulator: Emulator,
+    macintosh: Option<Box<Macintosh>>,
     pacer: FramePacer,
     meter: SpeedMeter,
     keys: KeyQueue,
@@ -100,14 +103,9 @@ impl Session {
     ///
     /// The machine behind the launcher is paused and will be replaced.
     fn new(audio: Sound) -> Self {
-        let config = MachineConfig {
-            sample_rate: audio.sample_rate(),
-            ..MachineConfig::default()
-        };
-        let mut emulator = Emulator::with_builtin_rom(config, Model::AppleIIPlus);
-        emulator.toggle_pause();
         Self {
-            emulator,
+            emulator: idle_emulator(audio.sample_rate()),
+            macintosh: None,
             pacer: FramePacer::default(),
             meter: SpeedMeter::default(),
             keys: KeyQueue::default(),
@@ -127,6 +125,10 @@ impl Session {
     /// Runs the frames that are due and shows the newest one (REQ-CORE-008,
     /// REQ-UI-005, REQ-UI-007).
     fn tick(&mut self, window: &MainWindow, now: Instant) {
+        if self.macintosh.is_some() {
+            self.tick_macintosh(window, now);
+            return;
+        }
         let state_before = self.emulator.state();
         let due = self.pacer.frames_due(now);
         for _ in 0..due {
@@ -137,14 +139,7 @@ impl Session {
             window.global::<MachineState>().set_frame(image);
         }
         if state_before == RunState::Running {
-            let speed = self.meter.update(now, self.emulator.cycles(), due);
-            if let Some(speed) = speed {
-                window.global::<MachineState>().set_speed(slint::format!(
-                    "{:.2} MHz  {:.0} FPS",
-                    speed.megahertz,
-                    speed.frames
-                ));
-            }
+            self.show_speed(window, now, self.emulator.cycles(), due);
         }
         let active = self.emulator.active_drive();
         window
@@ -160,9 +155,53 @@ impl Session {
             .tick(now, &self.emulator, &window.global::<ToolsState>());
     }
 
+    /// Does for the Macintosh what [`Session::tick`] does for the Apple II
+    /// (REQ-UI-007, REQ-UI-020).
+    fn tick_macintosh(&mut self, window: &MainWindow, now: Instant) {
+        let due = self.pacer.frames_due(now);
+        let Some(mac) = &mut self.macintosh else {
+            return;
+        };
+        let was_running = mac.is_running();
+        for _ in 0..due {
+            mac.run_frame(&mut self.display, &mut self.audio);
+        }
+        let (is_running, cycles) = (mac.is_running(), mac.cycles());
+        if let Some(image) = self.display.take() {
+            window.global::<MachineState>().set_frame(image);
+        }
+        if is_running {
+            self.show_speed(window, now, cycles, due);
+        } else if was_running {
+            self.show_state(window);
+        }
+    }
+
+    /// Shows the measured speed once a second (REQ-UI-005).
+    fn show_speed(&mut self, window: &MainWindow, now: Instant, cycles: u64, frames: u32) {
+        if let Some(speed) = self.meter.update(now, cycles, frames) {
+            window.global::<MachineState>().set_speed(slint::format!(
+                "{:.2} MHz  {:.0} FPS",
+                speed.megahertz,
+                speed.frames
+            ));
+        }
+    }
+
+    /// Says whether time passes for the machine, whichever it is (REQ-UI-003).
+    fn is_running(&self) -> bool {
+        match &self.macintosh {
+            Some(mac) => mac.is_running(),
+            None => self.emulator.state() == RunState::Running,
+        }
+    }
+
     /// Handles the Run and Pause button (REQ-UI-003).
     fn toggle_pause(&mut self, window: &MainWindow) {
-        self.emulator.toggle_pause();
+        match &mut self.macintosh {
+            Some(mac) => mac.toggle_pause(),
+            None => self.emulator.toggle_pause(),
+        }
         self.pacer.restart();
         self.meter.restart();
         self.show_state(window);
@@ -214,7 +253,10 @@ impl Session {
 
     /// Handles the Reset button (REQ-UI-003).
     fn reset(&mut self, window: &MainWindow) {
-        self.emulator.reset();
+        match &mut self.macintosh {
+            Some(mac) => mac.reset(),
+            None => self.emulator.reset(),
+        }
         self.pacer.restart();
         self.meter.restart();
         self.show_state(window);
@@ -291,7 +333,7 @@ impl Session {
 
     /// Pauses the machine and shows the launcher (REQ-UI-013).
     fn open_launcher(&mut self, window: &MainWindow) {
-        self.resume = self.emulator.state() == RunState::Running;
+        self.resume = self.is_running();
         if self.resume {
             self.toggle_pause(window);
         }
@@ -309,7 +351,7 @@ impl Session {
             return;
         }
         window.global::<LauncherState>().set_visible(false);
-        if self.resume && self.emulator.state() == RunState::Paused {
+        if self.resume && !self.is_running() {
             self.toggle_pause(window);
         }
     }
@@ -447,11 +489,29 @@ impl Session {
     /// Starts the machine that the launcher describes (REQ-UI-013).
     fn launch(&mut self, window: &MainWindow) {
         let sample_rate = self.audio.sample_rate();
-        if let Some(launched) = self.launcher.start(sample_rate) {
+        if let Some(started) = self.launcher.start(sample_rate) {
+            let (launched, macintosh) = match started {
+                Started::AppleII(launched) => (*launched, None),
+                Started::Macintosh(mac) => {
+                    let idle = Launched {
+                        emulator: idle_emulator(sample_rate),
+                        disks: Disks::default(),
+                    };
+                    (idle, Some(mac))
+                }
+            };
             let Launched {
                 mut emulator,
                 disks,
             } = launched;
+            self.pacer = if macintosh.is_some() {
+                // The tools only know the Apple II.
+                window.global::<ToolsState>().set_panel(0);
+                FramePacer::new(macintosh::FRAME_TIME)
+            } else {
+                FramePacer::default()
+            };
+            self.macintosh = macintosh;
             // The monitor belongs to the user's desk and not to the machine.
             emulator.set_monitor(self.emulator.machine().monitor, &mut self.display);
             self.emulator = emulator;
@@ -468,7 +528,10 @@ impl Session {
 
     /// Handles the Restart button (REQ-UI-009).
     fn restart(&mut self, window: &MainWindow) {
-        self.emulator.restart();
+        match &mut self.macintosh {
+            Some(mac) => mac.restart(),
+            None => self.emulator.restart(),
+        }
         self.pacer.restart();
         self.meter.restart();
         self.show_state(window);
@@ -503,6 +566,9 @@ impl Session {
     /// key as `meta`. Combinations with the system's own shortcut key are left
     /// alone, so that shortcuts such as Command+Q keep working.
     fn press_key(&mut self, text: &str, control: bool, meta: bool) -> bool {
+        if let Some(mac) = &mut self.macintosh {
+            return !(meta && !cfg!(target_os = "macos")) && mac.change_key(text, true);
+        }
         let (control, system) = if cfg!(target_os = "macos") {
             (meta, control)
         } else {
@@ -522,9 +588,59 @@ impl Session {
         }
     }
 
+    /// Passes the release of a key to the machine (REQ-MAC-008).
+    ///
+    /// The Apple II has no use for it.
+    fn release_key(&mut self, text: &str) -> bool {
+        match &mut self.macintosh {
+            Some(mac) => mac.change_key(text, false),
+            None => false,
+        }
+    }
+
+    /// Does something with the Macintosh if there is one (REQ-MAC-008,
+    /// REQ-MAC-009).
+    fn with_macintosh(&mut self, action: impl FnOnce(&mut Macintosh)) {
+        if let Some(mac) = &mut self.macintosh {
+            action(mac);
+        }
+    }
+
+    /// Shows the state of the Macintosh (REQ-UI-003, REQ-UI-005, REQ-UI-020).
+    fn show_macintosh(window: &MainWindow, mac: &Macintosh) {
+        let shown = window.global::<MachineState>();
+        shown.set_running(mac.is_running());
+        shown.set_faulted(mac.is_halted());
+        let (state, message) = if mac.is_halted() {
+            let message = "The processor has stopped after two errors in a row. \
+                           Press Reset to start again.";
+            ("Halted", message)
+        } else if mac.is_running() {
+            ("Running", "")
+        } else {
+            ("Paused", "")
+        };
+        shown.set_state(state.into());
+        shown.set_message(message.into());
+        shown.set_model("Macintosh Plus".into());
+        shown.set_memory(slint::format!("{} MB", mac.megabytes()));
+        if !mac.is_running() {
+            shown.set_speed(SharedString::new());
+        }
+        shown.set_drives(ModelRc::default());
+        shown.set_active_drive(-1);
+    }
+
     /// Updates the controls and the status bar to match the machine
     /// (REQ-UI-003, REQ-UI-005).
     fn show_state(&mut self, window: &MainWindow) {
+        window
+            .global::<MachineState>()
+            .set_macintosh(self.macintosh.is_some());
+        if let Some(mac) = &self.macintosh {
+            Self::show_macintosh(window, mac);
+            return;
+        }
         let state = self.emulator.state();
         let shown = window.global::<MachineState>();
         shown.set_running(state == RunState::Running);
@@ -569,6 +685,18 @@ impl Session {
         let shown = window.global::<MachineState>();
         shown.set_drives(ModelRc::new(VecModel::from(drives.to_vec())));
     }
+}
+
+/// Creates the paused Apple II that is there while no other one is used
+/// (REQ-UI-013, REQ-UI-020).
+fn idle_emulator(sample_rate: u32) -> Emulator {
+    let config = MachineConfig {
+        sample_rate,
+        ..MachineConfig::default()
+    };
+    let mut emulator = Emulator::with_builtin_rom(config, Model::AppleIIPlus);
+    emulator.toggle_pause();
+    emulator
 }
 
 /// Returns the drive that a file goes to, or nothing for a ROM (REQ-DISK-005,
@@ -666,6 +794,7 @@ fn connect_launcher(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     state.on_launch(with_session(window, session, Session::request_launch));
 
     state.on_select_profile(with_launcher(window, session, Launcher::select));
+    state.on_select_computer(with_launcher(window, session, Launcher::set_computer));
     state.on_select_start(with_launcher(window, session, Launcher::set_start));
     state.on_select_model(with_launcher(window, session, Launcher::set_model));
     state.on_select_memory(with_launcher(window, session, Launcher::set_memory));
@@ -788,11 +917,43 @@ fn connect_tools(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     }));
 }
 
+/// Connects the mouse and the release of keys, which only the Macintosh uses
+/// (REQ-MAC-008, REQ-MAC-009).
+fn connect_macintosh(window: &MainWindow, session: &Rc<RefCell<Session>>) {
+    let state = window.global::<MachineState>();
+    state.on_key_released({
+        let session = Rc::clone(session);
+        move |text| session.borrow_mut().release_key(&text)
+    });
+    state.on_keys_lost(with_session(window, session, |session, _| {
+        session.with_macintosh(Macintosh::release_all);
+    }));
+    state.on_pointer_moved({
+        let session = Rc::clone(session);
+        move |x, y| {
+            // The window keeps both within the picture.
+            if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
+                session
+                    .borrow_mut()
+                    .with_macintosh(|mac| mac.point_at(x, y));
+            }
+        }
+    });
+    state.on_pointer_button({
+        let session = Rc::clone(session);
+        move |is_pressed| {
+            session
+                .borrow_mut()
+                .with_macintosh(|mac| mac.change_button(is_pressed));
+        }
+    });
+}
+
 /// Shows a file dialog for one of the launcher's files (REQ-UI-013).
 fn choose_launcher_file(kind: FileKind, window: Weak<MainWindow>, session: Rc<RefCell<Session>>) {
     let dialog = AsyncFileDialog::new().set_title(kind.title());
     let dialog = match kind {
-        FileKind::SystemRom | FileKind::DiskRom => dialog,
+        FileKind::SystemRom | FileKind::DiskRom | FileKind::MacintoshRom => dialog,
         FileKind::Floppy(_) => dialog.add_filter("Disk images", &DISK_EXTENSIONS),
         FileKind::Volume(_) => dialog.add_filter("Hard disk images", &VOLUME_EXTENSIONS),
     };
@@ -860,6 +1021,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
     connect_launcher(&window, &session);
     connect_tools(&window, &session);
+    connect_macintosh(&window, &session);
     session.borrow_mut().open_launcher(&window);
     let files: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if !files.is_empty() {

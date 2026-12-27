@@ -91,6 +91,7 @@ export component CommandBar inherits Rectangle {
             icon: @image-url("../icons/bug.svg");
             description: "Debugger (F6)";
             checked: ToolsState.panel == 1;
+            enabled: !MachineState.macintosh;
             clicked => { ToolsState.panel = ToolsState.panel == 1 ? 0 : 1; }
         }
 
@@ -98,6 +99,7 @@ export component CommandBar inherits Rectangle {
             icon: @image-url("../icons/memory.svg");
             description: "Memory (F7)";
             checked: ToolsState.panel == 2;
+            enabled: !MachineState.macintosh;
             clicked => { ToolsState.panel = ToolsState.panel == 2 ? 0 : 2; }
         }
 
@@ -105,6 +107,7 @@ export component CommandBar inherits Rectangle {
             icon: @image-url("../icons/code.svg");
             description: "6502 assembly (F8)";
             checked: ToolsState.panel == 3;
+            enabled: !MachineState.macintosh;
             clicked => { ToolsState.panel = ToolsState.panel == 3 ? 0 : 3; }
         }
     }

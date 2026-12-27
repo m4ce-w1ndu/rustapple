@@ -212,13 +212,13 @@ Status: implemented. Bus errors are missing, since the Macintosh Plus does not r
 
 The machine shall accept a ROM image from a Macintosh Plus that the user supplies, and refuse files with a wrong size, checksum or version with an explanation. No ROM is included.
 
-Status: implemented but not yet tried with a real ROM.
+Status: implemented. All three versions of the ROM start and show the blinking disk.
 
 ### REQ-MAC-004: Memory map
 
 The machine shall have 1, 2 or 4 MB of memory and place it, the ROM and the devices at the addresses of the Macintosh Plus, including the arrangement after a reset.
 
-Status: partial. The disk controllers are missing. The time that the picture takes from the processor is not modelled.
+Status: partial. The SCSI port is missing. The time that the picture takes from the processor is not modelled.
 
 ### REQ-MAC-005: Interface adapter
 
@@ -236,19 +236,21 @@ Status: partial. The settings are not yet kept when the program ends.
 
 The 512 by 342 pixels shall be drawn line by line from the main or the second picture in memory, 60.15 times per second.
 
-Status: implemented in the core. No window shows it yet.
+Status: implemented.
 
 ### REQ-MAC-008: Keyboard
 
 The keyboard shall answer the commands of the Macintosh and report keys going down and up.
 
-Status: implemented in the core. The keys of the host are not connected yet.
+Status: implemented. The keys of the host's layout are translated to those of a US keyboard. Control stands for Command and Alt for Option. The number pad is missing.
 
 ### REQ-MAC-009: Mouse
 
 Movements shall reach the machine as the signals and interrupts of the original mouse, and the button as a level on its line.
 
-Status: implemented in the core. The mouse of the host is not connected yet.
+The pointer shall follow the one of the host, which can enter and leave the picture at any place.
+
+Status: implemented. The pointer is moved by telling the system its position, so software that reads the mouse by itself does not notice movements.
 
 ### REQ-MAC-010: Serial ports
 
@@ -260,13 +262,13 @@ Status: partial. The ports behave as if nothing was connected.
 
 The sound shall be played from the main or the second buffer with the volume that the program sets.
 
-Status: implemented in the core and not yet connected to the host. The tone generator that needs no buffer is missing.
+Status: implemented. The tone generator that needs no buffer is missing.
 
 ### REQ-MAC-012: Floppy disks
 
 Disk images with 400 KB and 800 KB shall be readable and writable.
 
-Status: planned.
+Status: partial. The controller, the drives and the disk format work in the core. The launcher cannot insert disks yet.
 
 ### REQ-MAC-013: SCSI disks
 
@@ -389,6 +391,12 @@ Status: implemented. An experiment is undone as a whole, back to the state befor
 Each platform shall have the look its users expect: Fluent on desktop systems, Material 3 Expressive on Android and Liquid Glass on iOS. The meaning of the interface, which is its state and its actions, shall be defined once and shared by all of them.
 
 Status: partial. The Fluent shell exists. The contract that all shells share is in `ui/state`, and a test keeps it free of anything visible. The shells for Android and iOS are planned, as the [architecture](architecture.md) describes.
+
+### REQ-UI-020: Choice of computer
+
+The launcher shall offer the Apple II and the Macintosh Plus and show only the settings of the chosen one. Pausing, resetting, restarting, sound and saved machines shall work for both. Tools that only know the Apple II shall be switched off while a Macintosh is used.
+
+Status: implemented.
 
 ## Debugging
 

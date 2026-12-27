@@ -1,4 +1,4 @@
-//! The RustApple II desktop program.
+//! The RustApple desktop program.
 
 // Keep Windows from opening a console next to the window. Debug builds leave
 // the console in place so that panics can be read.

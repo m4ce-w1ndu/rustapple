@@ -15,13 +15,13 @@ flowchart TD
     core[rustapple-core]
     mac[rustapple-mac]
     desktop --> core
-    desktop -. planned .-> mac
+    desktop --> mac
     mobile -.-> core
 ```
 
 `rustapple-core` is the Apple II itself. It holds the processor, memory, soft switches, keyboard latch, speaker, drives and framebuffer. It also holds the tools that look into the machine: the description of the instruction set, the disassembler, the assembler, the debugger and the names of the memory regions. It uses only the Rust standard library and has no access to files, clocks, windows or sound devices (REQ-PLAT-001). Everything it needs arrives as an argument, which makes a run repeatable and easy to test.
 
-`rustapple-mac` is the Macintosh with a 68k processor, which begins with the Macintosh Plus. It follows the same rules as `rustapple-core` and shares no code with it, because the two families have hardly anything in common. The desktop program does not use it yet.
+`rustapple-mac` is the Macintosh with a 68k processor, which begins with the Macintosh Plus. It follows the same rules as `rustapple-core` and shares no code with it, because the two families have hardly anything in common. In the desktop program, `Macintosh` in `macintosh.rs` is to it what `Emulator` is to the Apple II core, and the session has one or the other (REQ-UI-020).
 
 `rustapple-desktop` is the program the user starts. It owns the Slint window and the launcher, keeps the profiles, decides when to run the next frame, translates key presses, and reports faults. It also owns the file dialogs and the sound device.
 
@@ -54,6 +54,10 @@ flowchart TD
     line --> sound[Play a byte of sound]
     line --> blank[Report the vertical blank]
 ```
+
+The floppy disk controller is in three layers. `Iwm` has the switches that programs see and the drives behind them. `Floppy` knows the sectors and the image file. The module `gcr` turns sectors into the bytes that pass the head and back. After writing, all undamaged sectors of the track go back to the image (REQ-MAC-012).
+
+The host's pointer moves freely, while a real mouse only reports steps. So the pointer is put at its place through the variables of the system, once that has set them up (REQ-MAC-009).
 
 The beam sets the rhythm. A line takes 352 cycles. With each one, the machine draws a line of the picture and plays one byte of sound, because the real hardware fetches both from memory at that moment (REQ-MAC-007, REQ-MAC-011). The interface adapter runs at a tenth of the processor's speed.
 
