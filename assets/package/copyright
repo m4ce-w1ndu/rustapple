@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: RustApple II
-Source: https://github.com/m4ce-w1ndu/rustapple-ii
+Source: https://github.com/m4ce-w1ndu/rustapple
 
 Files: *
 Copyright: the RustApple II authors

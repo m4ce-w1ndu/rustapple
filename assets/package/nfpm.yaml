@@ -10,7 +10,7 @@ version: ${VERSION}
 release: 1
 section: games
 maintainer: m4ce-w1ndu <16584672+m4ce-w1ndu@users.noreply.github.com>
-homepage: https://github.com/m4ce-w1ndu/rustapple-ii
+homepage: https://github.com/m4ce-w1ndu/rustapple
 license: (MIT OR Apache-2.0) AND LicenseRef-Slint-Royalty-free-2.0
 description: |-
   Apple II emulator with a debugger and a 6502 workspace

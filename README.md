@@ -1,6 +1,8 @@
-<p align="center"><img src="assets/logo.svg" alt="RustApple II logo" width="160"></p>
+<p align="center"><img src="assets/logo.svg" alt="RustApple logo" width="160"></p>
 
-# RustApple II
+# RustApple
+
+RustApple brings classic Apple computers back in Rust. Its first part, RustApple II, is ready to use and described below. A second part for Macintosh computers with a 68k processor is being written. It has a processor and the main parts of a Macintosh Plus, but no disks and no window yet, so it cannot start any software.
 
 RustApple II is an Apple II emulator written in Rust, with a user interface made in Slint. It targets Linux, Windows and macOS, and is laid out so that iOS and Android can follow.
 
@@ -8,7 +10,7 @@ It emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with 48 KB 
 
 ## Installing
 
-Each [release](https://github.com/m4ce-w1ndu/rustapple-ii/releases) has packages for 64-bit Intel and AMD processors. Download the one for your system and install it from the folder it is in:
+Each [release](https://github.com/m4ce-w1ndu/rustapple/releases) has packages for 64-bit Intel and AMD processors. Download the one for your system and install it from the folder it is in:
 
 ```sh
 sudo apt install ./rustapple-ii_*_amd64.deb          # Debian 12, Ubuntu 22.04 or later
