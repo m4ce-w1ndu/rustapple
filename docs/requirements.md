@@ -172,19 +172,25 @@ Status: implemented.
 
 The core shall emulate the Disk II controller in slot 6, including the stepper motor, the drive motor and the data latch, so that software can boot from an image.
 
-Status: partial. Disks can be read and started from. Writing is missing, so every disk appears write protected.
+Status: implemented. Disks can be started from, read, written and formatted.
 
 ### REQ-DISK-004: Saving changes
 
 Data written by the emulated machine shall be available to the host for saving. The host's file shall not change unless the user has allowed it.
 
-Status: planned.
+Status: implemented. The launcher offers to ask, to save by itself, or to protect all disks. Asking is the default, and it happens before a disk with changes is taken away. Tracks in a format of their own can only be saved to a nibble image.
 
 ### REQ-DISK-005: Hard disk
 
-The core shall offer a hard disk controller with two volumes of up to 32 MB, which programs reach through the ProDOS block interface. The controller's firmware shall be written for this project, and the machine shall be able to start from the first volume. Volumes are write protected until REQ-DISK-004 is met.
+The core shall offer a hard disk controller with two volumes of up to 32 MB, which programs reach through the ProDOS block interface. The controller's firmware shall be written for this project, and the machine shall be able to start from the first volume.
 
-Status: implemented for reading. Raw images and 2IMG files in ProDOS order are accepted. ProDOS itself has not been tried yet.
+Status: implemented. Raw images and 2IMG files in ProDOS order are accepted. ProDOS 2.4 starts from a volume, reads it and writes to it.
+
+### REQ-DISK-006: Blank disks
+
+The user shall be able to create a blank floppy disk image, which the emulated machine can then format. An existing disk shall never be erased by this.
+
+Status: implemented.
 
 ## User interface
 

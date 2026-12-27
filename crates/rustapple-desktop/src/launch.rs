@@ -8,21 +8,21 @@ use rustapple_core::memory::MemorySize;
 use rustapple_core::rom::{Model, SystemRom};
 use rustapple_core::slots::{CardKind, StartFrom};
 
+use crate::disks::{Disks, FLOPPY_DRIVES};
 use crate::emulator::Emulator;
 use crate::media::{Media, read_media};
 use crate::profile::{Profile, StartChoice};
 use crate::rom_folder::{DISK_ROM, SYSTEM_ROM};
 
-/// A machine that is ready to run, and the names of what is in its drives
+/// A machine that is ready to run, and the files that are in its drives
 /// (REQ-UI-013).
 #[derive(Debug)]
 pub struct Launched {
     /// The machine.
     pub emulator: Emulator,
-    /// The names of the floppy disks, empty for an empty drive.
-    pub floppies: [String; 2],
-    /// The names of the hard disk volumes.
-    pub volumes: [String; 2],
+    /// The files of the disks, first those in the floppy drives and then the
+    /// hard disks.
+    pub disks: Disks,
 }
 
 /// A profile together with the folder where ROMs are looked for
@@ -103,6 +103,14 @@ impl Launch<'_> {
                 return Some(format!("{} cannot be found.", file_name(path)));
             }
         }
+        for pair in [&profile.floppies, &profile.volumes] {
+            if !pair[0].as_os_str().is_empty() && is_same_file(&pair[0], &pair[1]) {
+                return Some(format!(
+                    "{} can only be in one drive at a time.",
+                    file_name(&pair[0])
+                ));
+            }
+        }
         let message = match profile.start {
             _ if self.system_rom().is_none() => {
                 "Choose a system ROM. Disks and other software for the Apple II need Apple's own."
@@ -170,8 +178,7 @@ impl Launch<'_> {
 
         let mut launched = Launched {
             emulator,
-            floppies: Default::default(),
-            volumes: Default::default(),
+            disks: Disks::new(profile.disk_changes),
         };
         // Software on disks calls Apple's ROM, so the built-in BASIC does not
         // need them.
@@ -201,7 +208,9 @@ impl Launch<'_> {
                     disk @ Media::Disk(_) => launched.emulator.load(disk, drive),
                     _ => return Err(format!("{} is not a floppy disk.", file_name(path))),
                 };
-                launched.floppies[drive] = file_name(path);
+                launched
+                    .disks
+                    .insert(drive, path.clone(), &mut launched.emulator);
             }
             let path = &profile.volumes[drive];
             if !path.as_os_str().is_empty() {
@@ -209,7 +218,9 @@ impl Launch<'_> {
                     volume @ Media::Volume(_) => launched.emulator.load(volume, drive),
                     _ => return Err(format!("{} is not a hard disk image.", file_name(path))),
                 };
-                launched.volumes[drive] = file_name(path);
+                launched
+                    .disks
+                    .insert(FLOPPY_DRIVES + drive, path.clone(), &mut launched.emulator);
             }
         }
         Ok(())
@@ -267,6 +278,17 @@ pub fn profile_for_files(files: &[PathBuf]) -> Result<Profile, String> {
         }
     }
     Ok(profile)
+}
+
+/// Says whether two paths lead to the same file (REQ-DISK-004).
+///
+/// The same disk in two drives would be saved twice, and one set of changes
+/// would be lost.
+pub fn is_same_file(first: &Path, second: &Path) -> bool {
+    match (first.canonicalize(), second.canonicalize()) {
+        (Ok(first), Ok(second)) => first == second,
+        _ => false,
+    }
 }
 
 /// Returns the name of a file without its folder (REQ-UI-005).
@@ -351,7 +373,10 @@ mod tests {
         };
         assert!(launch(&profile).unwrap_err().contains("143360 bytes"));
         fs::write(&profile.floppies[0], vec![0; 143_360]).unwrap();
-        assert_eq!(launch(&profile).unwrap().floppies[0], "game.dsk");
+        assert_eq!(launch(&profile).unwrap().disks.name(0), "game.dsk");
+        profile.floppies[1] = folder.join("./game.dsk");
+        assert!(problem(&profile).contains("one drive at a time"));
+        profile.floppies[1] = PathBuf::new();
 
         // The same files on the command line give the same machine.
         let files = [folder.join(SYSTEM_ROM), profile.floppies[0].clone()];

@@ -1,0 +1,64 @@
+import { Button } from "std-widgets.slint";
+import { MachineState } from "../state/machine.slint";
+import { Theme } from "theme.slint";
+
+// Asks what to do with changes on a disk before the disk is taken away
+// (REQ-DISK-004).
+export component QuestionPanel inherits Rectangle {
+    background: Theme.smoke;
+
+    // Keeps clicks away from everything below.
+    TouchArea { }
+
+    Rectangle {
+        width: 440px;
+        height: content.preferred-height;
+        border-radius: Theme.card-radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.flyout;
+
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+
+            Text {
+                text: "Save the changes?";
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: MachineState.question;
+                color: Theme.text;
+                font-size: Theme.text-size;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                padding-top: 12px;
+                spacing: 8px;
+
+                Button {
+                    text: "Save";
+                    primary: true;
+                    horizontal-stretch: 1;
+                    clicked => { MachineState.answer(1); }
+                }
+
+                Button {
+                    text: "Don't save";
+                    horizontal-stretch: 1;
+                    clicked => { MachineState.answer(2); }
+                }
+
+                Button {
+                    text: "Cancel";
+                    horizontal-stretch: 1;
+                    clicked => { MachineState.answer(0); }
+                }
+            }
+        }
+    }
+}

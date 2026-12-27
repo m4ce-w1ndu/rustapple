@@ -9,6 +9,7 @@ export component DriveSlot inherits Rectangle {
     in property <bool> active;
     callback insert();
     callback eject();
+    callback save();
 
     property <bool> loaded: root.drive.disk != "";
 
@@ -23,7 +24,8 @@ export component DriveSlot inherits Rectangle {
     animate background { duration: Theme.quick; }
 
     accessible-role: button;
-    accessible-label: root.drive.name + ", " + (root.loaded ? root.drive.disk : "empty");
+    accessible-label: root.drive.name + ", " + (root.loaded ? root.drive.disk : "empty")
+        + (root.drive.changed ? ", with unsaved changes" : "") + (root.drive.protected ? ", write protected" : "");
     accessible-action-default => { touch.clicked(); }
 
     touch := TouchArea {
@@ -66,6 +68,24 @@ export component DriveSlot inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
+        }
+
+        if root.loaded && root.drive.protected: Rectangle {
+            width: 16px;
+
+            Image {
+                source: @image-url("../icons/lock.svg");
+                colorize: Theme.text-faint;
+                width: 16px;
+                height: 16px;
+            }
+        }
+
+        if root.loaded && root.drive.changed: IconButton {
+            icon: @image-url("../icons/save.svg");
+            description: "Save the changes to " + root.drive.disk;
+            checked: true;
+            clicked => { root.save(); }
         }
 
         if root.loaded: IconButton {

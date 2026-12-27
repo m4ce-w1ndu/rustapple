@@ -386,6 +386,13 @@ impl Emulator {
     pub fn has_experiment(&self) -> bool {
         self.before_experiment.is_some()
     }
+
+    /// Returns the machine for tests that act in place of a program
+    /// (REQ-MAINT-002).
+    #[cfg(test)]
+    pub fn machine_mut(&mut self) -> &mut Machine {
+        &mut self.machine
+    }
 }
 
 impl fmt::Display for RunState {

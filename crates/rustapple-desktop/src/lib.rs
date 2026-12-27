@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod audio;
+pub mod disks;
 pub mod display;
 pub mod emulator;
 mod fonts;

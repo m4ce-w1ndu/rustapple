@@ -2,6 +2,7 @@ import { AboutPanel } from "fluent/about_panel.slint";
 import { CommandBar } from "fluent/command_bar.slint";
 import { Display } from "fluent/display.slint";
 import { Launcher } from "fluent/launcher.slint";
+import { QuestionPanel } from "fluent/question_panel.slint";
 import { StatusBar } from "fluent/status_bar.slint";
 import { Theme } from "fluent/theme.slint";
 import { ToolsDrawer } from "fluent/tools_drawer.slint";
@@ -89,6 +90,30 @@ export component MainWindow inherits Window {
                 }
 
                 MenuItem {
+                    title: "New Blank Disk...";
+                    enabled: !drive.hard-disk;
+                    activated => { MachineState.new-disk(index); }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
+                    title: "Save Changes";
+                    enabled: drive.changed;
+                    activated => { MachineState.save-disk(index); }
+                }
+
+                MenuItem {
+                    title: "Write Protected";
+                    checkable: true;
+                    checked: drive.protected;
+                    enabled: drive.disk != "";
+                    activated => { MachineState.toggle-protection(index); }
+                }
+
+                MenuSeparator { }
+
+                MenuItem {
                     title: "Eject";
                     enabled: drive.disk != "";
                     activated => { MachineState.eject-disk(index); }
@@ -96,6 +121,13 @@ export component MainWindow inherits Window {
             }
 
             MenuSeparator { }
+
+            MenuItem {
+                title: "Save All Changes";
+                shortcut: @keys(F4);
+                enabled: !LauncherState.visible;
+                activated => { MachineState.save-all(); }
+            }
 
             MenuItem {
                 title: "Load a ROM...";
@@ -220,6 +252,12 @@ export component MainWindow inherits Window {
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(event) => {
+            if (MachineState.question != "") {
+                if (event.text == Key.Escape) {
+                    MachineState.answer(0);
+                }
+                return accept;
+            }
             if (root.about-visible && event.text == Key.Escape) {
                 root.about-visible = false;
                 return accept;
@@ -267,6 +305,11 @@ export component MainWindow inherits Window {
         height: 100%;
         opacity: root.launcher-opacity;
         about => { root.about-visible = true; }
+    }
+
+    if MachineState.question != "": QuestionPanel {
+        width: 100%;
+        height: 100%;
     }
 
     if root.about-visible: AboutPanel {

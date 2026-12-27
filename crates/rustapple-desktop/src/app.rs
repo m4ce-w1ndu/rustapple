@@ -14,6 +14,7 @@ use rustapple_core::video::Monitor;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
 use crate::audio::Sound;
+use crate::disks::{self, DRIVES, DiskStatus, Disks, FLOPPY_DRIVES, create_blank, drive_name};
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
 use crate::fonts::code_font;
@@ -51,8 +52,24 @@ const MONITORS: [(Monitor, &str); 4] = [
     (Monitor::Amber, "Amber"),
 ];
 
-/// The number of floppy drives, which come first in the list of drives.
-const FLOPPY_DRIVES: usize = 2;
+/// Time between two looks at whether disks need saving (REQ-DISK-004).
+const SAVE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// All drives, for actions that concern every disk.
+const ALL_DRIVES: [usize; DRIVES] = [0, 1, 2, 3];
+
+/// What to do once the user has decided about unsaved changes (REQ-DISK-004).
+#[derive(Debug, Clone)]
+enum Pending {
+    /// Take a disk out.
+    Eject(usize),
+    /// Put a file into the first or second drive of its kind.
+    Load(PathBuf, usize),
+    /// Replace the machine by the one in the launcher.
+    Launch,
+    /// End the program.
+    Quit,
+}
 
 /// Everything the window's callbacks share.
 struct Session {
@@ -62,9 +79,13 @@ struct Session {
     keys: KeyQueue,
     display: FrameImage,
     audio: Sound,
-    /// The names of the inserted disks, empty for an empty drive. The floppy
-    /// drives come before the hard disks.
-    disk_names: [String; 4],
+    disks: Disks,
+    /// The status of the disks as shown last.
+    disk_status: [DiskStatus; DRIVES],
+    /// When the disks were last looked at.
+    last_save: Option<Instant>,
+    /// What waits for an answer, and the drives that it is about.
+    pending: Option<(Pending, Vec<usize>)>,
     launcher: Launcher,
     tools: Tools,
     /// Whether a machine has been started from the launcher.
@@ -92,7 +113,10 @@ impl Session {
             keys: KeyQueue::default(),
             display: FrameImage::default(),
             audio,
-            disk_names: Default::default(),
+            disks: Disks::default(),
+            disk_status: Default::default(),
+            last_save: None,
+            pending: None,
             launcher: Launcher::new(ProfileStore::open(), rom_folder()),
             tools: Tools::default(),
             launched: false,
@@ -131,6 +155,7 @@ impl Session {
         if self.emulator.state() != state_before {
             self.show_state(window);
         }
+        self.check_disks(window, now);
         self.tools
             .tick(now, &self.emulator, &window.global::<ToolsState>());
     }
@@ -195,46 +220,59 @@ impl Session {
         self.show_state(window);
     }
 
-    /// Loads a disk or ROM file and reports the outcome (REQ-DISK-005,
-    /// REQ-UI-004, REQ-UI-005, REQ-UI-010).
+    /// Puts a disk in a drive or installs a ROM, after asking about unsaved
+    /// changes to the disk that is in the way (REQ-DISK-004, REQ-DISK-005,
+    /// REQ-UI-004, REQ-UI-010).
     ///
     /// `unit` is 0 or 1 for the first or second drive of the kind that the file
-    /// needs. Returns whether the file was a disk that is now in the drive.
-    /// Nothing changes if the file cannot be used.
-    fn load_file(&mut self, window: &MainWindow, path: &Path, unit: usize) -> bool {
-        let name = file_name(path);
-        let (message, drive) = match read_media(path) {
+    /// needs. Nothing changes if the file cannot be used.
+    fn request_load(&mut self, window: &MainWindow, path: PathBuf, unit: usize) {
+        let drive = match read_media(&path) {
+            Ok(media) => drive_for(&media, unit),
+            Err(_) => None,
+        };
+        if let Some(other) = self.disks.drive_with(&path)
+            && drive.is_some_and(|drive| drive != other)
+        {
+            let (name, other) = (file_name(&path), drive_name(other));
+            self.show_message(window, &format!("{name} is already in {other}."));
+            return;
+        }
+        let drives: Vec<_> = drive.into_iter().collect();
+        self.ask_first(window, &drives, Pending::Load(path, unit));
+    }
+
+    /// Loads a disk or ROM file and reports the outcome (REQ-DISK-005,
+    /// REQ-UI-004, REQ-UI-005, REQ-UI-010).
+    fn load_file(&mut self, window: &MainWindow, path: &Path, unit: usize) {
+        let message = match read_media(path) {
             Ok(media) => {
-                let drive = match media {
-                    Media::Disk(_) => Some(unit),
-                    Media::Volume(_) => Some(FLOPPY_DRIVES + unit),
-                    Media::SystemRom(_) | Media::DiskRom(_) => None,
-                };
-                (self.emulator.load(media, unit), drive)
+                let drive = drive_for(&media, unit);
+                let message = self.emulator.load(media, unit);
+                if let Some(drive) = drive {
+                    self.disks
+                        .insert(drive, path.to_owned(), &mut self.emulator);
+                }
+                message
             }
-            Err(error) => (format!("Cannot use {name}: {error}."), None),
+            Err(error) => format!("Cannot use {}: {error}.", file_name(path)),
         };
         // Loading a ROM restarts the machine and with it the cycle count.
         self.meter.restart();
-        if let Some(drive) = drive {
-            self.disk_names[drive] = name;
-        }
         self.show_state(window);
-        window.global::<MachineState>().set_message(message.into());
-        drive.is_some()
+        self.show_message(window, &message);
     }
 
-    /// Handles the eject button of a drive (REQ-DISK-005, REQ-UI-004).
+    /// Takes a disk out of its drive (REQ-DISK-005, REQ-UI-004).
     fn eject_disk(&mut self, window: &MainWindow, drive: usize) {
         if let Some(unit) = drive.checked_sub(FLOPPY_DRIVES) {
             self.emulator.disconnect(unit);
         } else {
             self.emulator.eject(drive);
         }
-        self.disk_names[drive].clear();
+        self.disks.eject(drive);
         self.show_state(window);
-        let message = slint::format!("{} is empty.", drive_name(drive));
-        window.global::<MachineState>().set_message(message);
+        self.show_message(window, &format!("{} is empty.", drive_name(drive)));
     }
 
     /// Starts a machine from the files named on the command line
@@ -276,19 +314,148 @@ impl Session {
         }
     }
 
+    /// Handles the Start button of the launcher (REQ-DISK-004, REQ-UI-013).
+    ///
+    /// The disks of the old machine disappear with it.
+    fn request_launch(&mut self, window: &MainWindow) {
+        self.ask_first(window, &ALL_DRIVES, Pending::Launch);
+    }
+
+    /// Ends the program unless the user wants to stay (REQ-DISK-004,
+    /// REQ-UI-015).
+    fn request_quit(&mut self, window: &MainWindow) {
+        self.ask_first(window, &ALL_DRIVES, Pending::Quit);
+    }
+
+    /// Handles the save button of a drive (REQ-DISK-004).
+    fn save_disk(&mut self, window: &MainWindow, drive: usize) {
+        self.save_disks(window, &[drive]);
+    }
+
+    /// Saves every disk with changes (REQ-DISK-004).
+    fn save_all(&mut self, window: &MainWindow) {
+        let unsaved = self.disks.unsaved(&ALL_DRIVES, &mut self.emulator);
+        self.save_disks(window, &unsaved);
+    }
+
+    /// Saves some disks, shows the outcome and says whether all went well
+    /// (REQ-DISK-004).
+    fn save_disks(&mut self, window: &MainWindow, drives: &[usize]) -> bool {
+        let mut message = "No disk has unsaved changes.".to_owned();
+        let mut all_saved = true;
+        for drive in drives {
+            match self.disks.save(*drive, &mut self.emulator) {
+                Ok(outcome) if all_saved => message = outcome,
+                Ok(_) => {}
+                Err(problem) => {
+                    message = problem;
+                    all_saved = false;
+                }
+            }
+        }
+        self.show_state(window);
+        self.show_message(window, &message);
+        all_saved
+    }
+
+    /// Shows a message in the status bar, and in the launcher if that is open
+    /// (REQ-UI-005).
+    fn show_message(&self, window: &MainWindow, message: &str) {
+        window.global::<MachineState>().set_message(message.into());
+        window.global::<LauncherState>().set_message(message.into());
+    }
+
+    /// Handles the write protection of a drive (REQ-DISK-004).
+    fn toggle_protection(&mut self, window: &MainWindow, drive: usize) {
+        let protected = !disks::status(&mut self.emulator, drive).is_protected;
+        disks::set_protected(&mut self.emulator, drive, protected);
+        self.show_state(window);
+    }
+
+    /// Does something that takes disks away, after asking about their unsaved
+    /// changes (REQ-DISK-004).
+    ///
+    /// If changes are saved without asking, that happens here at the latest.
+    /// The user is asked only if it fails.
+    fn ask_first(&mut self, window: &MainWindow, drives: &[usize], action: Pending) {
+        let mut unsaved = self.disks.unsaved(drives, &mut self.emulator);
+        if self.disks.saves_by_itself() && self.save_disks(window, &unsaved) {
+            unsaved.clear();
+        }
+        if unsaved.is_empty() {
+            self.perform(window, action);
+            return;
+        }
+        let question = self.disks.question(&unsaved, &mut self.emulator);
+        window
+            .global::<MachineState>()
+            .set_question(question.into());
+        self.pending = Some((action, unsaved));
+    }
+
+    /// Handles the answer to the question about unsaved changes
+    /// (REQ-DISK-004).
+    fn answer(&mut self, window: &MainWindow, choice: usize) {
+        window
+            .global::<MachineState>()
+            .set_question(SharedString::new());
+        let Some((action, drives)) = self.pending.take() else {
+            return;
+        };
+        let go_on = match choice {
+            1 => self.save_disks(window, &drives),
+            2 => true,
+            _ => false,
+        };
+        if go_on {
+            self.perform(window, action);
+        }
+    }
+
+    /// Does what the user has agreed to (REQ-DISK-004).
+    fn perform(&mut self, window: &MainWindow, action: Pending) {
+        match action {
+            Pending::Eject(drive) => self.eject_disk(window, drive),
+            Pending::Load(path, unit) => self.load_file(window, &path, unit),
+            Pending::Launch => self.launch(window),
+            // This fails only when no event loop exists, and then nothing is
+            // left to end.
+            Pending::Quit => drop(slint::quit_event_loop()),
+        }
+    }
+
+    /// Saves idle disks if the user wants that, and shows which ones have
+    /// changes (REQ-DISK-004, REQ-UI-005).
+    fn check_disks(&mut self, window: &MainWindow, now: Instant) {
+        let is_due = self
+            .last_save
+            .is_none_or(|last| now.saturating_duration_since(last) >= SAVE_INTERVAL);
+        if !is_due {
+            return;
+        }
+        self.last_save = Some(now);
+        let problem = self.disks.save_idle(&mut self.emulator);
+        let status = ALL_DRIVES.map(|drive| disks::status(&mut self.emulator, drive));
+        if status != self.disk_status {
+            self.show_drives(window);
+        }
+        if let Some(problem) = problem {
+            self.show_message(window, &problem);
+        }
+    }
+
     /// Starts the machine that the launcher describes (REQ-UI-013).
     fn launch(&mut self, window: &MainWindow) {
         let sample_rate = self.audio.sample_rate();
         if let Some(launched) = self.launcher.start(sample_rate) {
             let Launched {
                 mut emulator,
-                floppies: [first, second],
-                volumes: [third, fourth],
+                disks,
             } = launched;
             // The monitor belongs to the user's desk and not to the machine.
             emulator.set_monitor(self.emulator.machine().monitor, &mut self.display);
             self.emulator = emulator;
-            self.disk_names = [first, second, third, fourth];
+            self.disks = disks;
             self.launched = true;
             self.keys = KeyQueue::default();
             self.pacer.restart();
@@ -357,7 +524,7 @@ impl Session {
 
     /// Updates the controls and the status bar to match the machine
     /// (REQ-UI-003, REQ-UI-005).
-    fn show_state(&self, window: &MainWindow) {
+    fn show_state(&mut self, window: &MainWindow) {
         let state = self.emulator.state();
         let shown = window.global::<MachineState>();
         shown.set_running(state == RunState::Running);
@@ -376,29 +543,41 @@ impl Session {
         if state != RunState::Running {
             shown.set_speed(SharedString::new());
         }
-        let drives = self.disk_names.iter().enumerate().map(|(index, disk)| {
-            let hard_disk = index >= FLOPPY_DRIVES;
+        self.show_drives(window);
+    }
+
+    /// Shows what is in the drives (REQ-DISK-004, REQ-UI-005).
+    fn show_drives(&mut self, window: &MainWindow) {
+        self.disk_status = ALL_DRIVES.map(|drive| disks::status(&mut self.emulator, drive));
+        let slots = self.emulator.machine().bus.slots();
+        let drives = ALL_DRIVES.map(|drive| {
+            let hard_disk = drive >= FLOPPY_DRIVES;
             let card = if hard_disk {
                 CardKind::HardDisk
             } else {
                 CardKind::DiskII
             };
             Drive {
-                name: drive_name(index),
-                disk: disk.into(),
+                name: drive_name(drive).into(),
+                disk: self.disks.name(drive).into(),
                 hard_disk,
-                connected: bus.slots().slot_of(card).is_some(),
+                connected: slots.slot_of(card).is_some(),
+                changed: self.disk_status[drive].is_changed,
+                protected: self.disk_status[drive].is_protected,
             }
         });
-        shown.set_drives(ModelRc::new(VecModel::from_iter(drives)));
+        let shown = window.global::<MachineState>();
+        shown.set_drives(ModelRc::new(VecModel::from(drives.to_vec())));
     }
 }
 
-/// Returns the name of a drive, counted from 0 (REQ-UI-005).
-fn drive_name(drive: usize) -> SharedString {
-    match drive.checked_sub(FLOPPY_DRIVES) {
-        None => slint::format!("Drive {}", drive + 1),
-        Some(unit) => slint::format!("Hard disk {}", unit + 1),
+/// Returns the drive that a file goes to, or nothing for a ROM (REQ-DISK-005,
+/// REQ-UI-004).
+fn drive_for(media: &Media, unit: usize) -> Option<usize> {
+    match media {
+        Media::Disk(_) => Some(unit),
+        Media::Volume(_) => Some(FLOPPY_DRIVES + unit),
+        Media::SystemRom(_) | Media::DiskRom(_) => None,
     }
 }
 
@@ -454,7 +633,8 @@ fn choose_file(
             return;
         };
         if let Some(window) = window.upgrade() {
-            session.borrow_mut().load_file(&window, file.path(), unit);
+            let path = file.path().to_owned();
+            session.borrow_mut().request_load(&window, path, unit);
         }
     };
     // This fails only when no event loop exists, and then there is no window
@@ -483,7 +663,7 @@ fn connect_launcher(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     show_choices(&state);
     state.on_open(with_session(window, session, Session::open_launcher));
     state.on_resume(with_session(window, session, Session::close_launcher));
-    state.on_launch(with_session(window, session, Session::launch));
+    state.on_launch(with_session(window, session, Session::request_launch));
 
     state.on_select_profile(with_launcher(window, session, Launcher::select));
     state.on_select_start(with_launcher(window, session, Launcher::set_start));
@@ -628,6 +808,26 @@ fn choose_launcher_file(kind: FileKind, window: Weak<MainWindow>, session: Rc<Re
     slint::spawn_local(task).expect("the event loop should be running");
 }
 
+/// Asks for a name, creates a blank floppy disk and inserts it (REQ-DISK-006).
+fn choose_new_disk(window: Weak<MainWindow>, session: Rc<RefCell<Session>>, drive: usize) {
+    let dialog = AsyncFileDialog::new()
+        .set_title("Create a blank disk")
+        .add_filter("Disk images", &DISK_EXTENSIONS)
+        .set_file_name("blank.dsk");
+    let task = async move {
+        if let (Some(file), Some(window)) = (dialog.save_file().await, window.upgrade()) {
+            let mut session = session.borrow_mut();
+            match create_blank(file.path()) {
+                Ok(path) => session.request_load(&window, path, drive),
+                Err(problem) => session.show_message(&window, &problem),
+            }
+        }
+    };
+    // This fails only when no event loop exists, and then there is no window
+    // whose menu could have been used.
+    slint::spawn_local(task).expect("the event loop should be running");
+}
+
 /// Opens the main window and returns when the user closes it (REQ-UI-001,
 /// REQ-UI-012).
 ///
@@ -652,7 +852,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     };
     let session = Rc::new(RefCell::new(Session::new(audio)));
 
-    session.borrow().show_state(&window);
+    session.borrow_mut().show_state(&window);
     if let Some(error) = sound_error {
         state.set_sound_on(false);
         state.set_sound_available(false);
@@ -670,7 +870,18 @@ pub fn run() -> Result<(), slint::PlatformError> {
     state.on_restart(with_session(&window, &session, Session::restart));
     state.on_toggle_sound(with_session(&window, &session, Session::toggle_sound));
     state.on_select_monitor(with_index(&window, &session, Session::select_monitor));
-    state.on_eject_disk(with_index(&window, &session, Session::eject_disk));
+    state.on_eject_disk(with_index(&window, &session, |session, window, drive| {
+        session.ask_first(window, &[drive], Pending::Eject(drive));
+    }));
+    state.on_save_disk(with_index(&window, &session, Session::save_disk));
+    state.on_save_all(with_session(&window, &session, Session::save_all));
+    state.on_toggle_protection(with_index(&window, &session, Session::toggle_protection));
+    state.on_answer(with_index(&window, &session, Session::answer));
+    state.on_new_disk({
+        let window = window.as_weak();
+        let session = Rc::clone(&session);
+        move |drive| choose_new_disk(window.clone(), Rc::clone(&session), usize::from(drive != 0))
+    });
     state.on_insert_disk({
         let window = window.as_weak();
         let session = Rc::clone(&session);
@@ -700,10 +911,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let session = Rc::clone(&session);
         move |text, control, meta| session.borrow_mut().press_key(&text, control, meta)
     });
-    window.on_quit(|| {
-        // This fails only when no event loop exists, and then nothing is left to
-        // end.
-        let _ = slint::quit_event_loop();
+    window.on_quit(with_session(&window, &session, Session::request_quit));
+    window.window().on_close_requested({
+        let quit = with_session(&window, &session, Session::request_quit);
+        move || {
+            // The program ends by itself if nothing has to be asked.
+            quit();
+            slint::CloseRequestResponse::KeepWindowShown
+        }
     });
 
     // The timer stops when it is dropped, so it has to outlive the event loop.

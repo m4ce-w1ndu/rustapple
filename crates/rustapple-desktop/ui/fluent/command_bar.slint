@@ -66,12 +66,13 @@ export component CommandBar inherits Rectangle {
             visible: drive.connected;
             // An invisible element still takes up its place in a layout, so a
             // drive that does not exist also gets no width.
-            max-width: drive.connected ? 190px : 0px;
+            max-width: drive.connected ? 200px : 0px;
             min-width: drive.connected ? 96px : 0px;
             drive: drive;
             active: MachineState.active-drive == index;
             insert => { MachineState.insert-disk(index); }
             eject => { MachineState.eject-disk(index); }
+            save => { MachineState.save-disk(index); }
         }
 
         // Pushes the rest to the right.

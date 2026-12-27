@@ -10,6 +10,10 @@ export struct Drive {
     // The file name of the disk, or empty.
     disk: string,
     hard-disk: bool,
+    // Whether the disk has changes that are not in its file, and whether
+    // programs are kept from writing to it (REQ-DISK-004).
+    changed: bool,
+    protected: bool,
     // Whether the machine has a controller for it.
     connected: bool,
 }
@@ -41,12 +45,22 @@ export global MachineState {
 
     in property <string> version;
 
+    // What to ask about unsaved changes, or empty (REQ-DISK-004).
+    in property <string> question;
+
     callback toggle-pause();
     callback reset();
     callback restart();
     // Drives are numbered as in `drives`.
     callback insert-disk(drive: int);
     callback eject-disk(drive: int);
+    callback save-disk(drive: int);
+    callback save-all();
+    callback toggle-protection(drive: int);
+    callback new-disk(drive: int);
+    // Answers the question: 0 to change nothing, 1 to save, 2 to go on without
+    // saving.
+    callback answer(choice: int);
     callback load-rom();
     callback toggle-sound();
     callback select-monitor(index: int);
