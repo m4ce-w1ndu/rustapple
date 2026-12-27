@@ -81,6 +81,14 @@ impl Session {
         self.show_state(window);
     }
 
+    /// Handles the Load Disk button (REQ-UI-004).
+    ///
+    /// This is a placeholder. It says so in the status line, so that the
+    /// button does not look broken.
+    fn load_disk(&mut self, window: &MainWindow) {
+        window.set_status("Loading disks is not available yet.".into());
+    }
+
     /// Updates the controls and the status line to match the machine
     /// (REQ-UI-003, REQ-UI-005).
     fn show_state(&self, window: &MainWindow) {
@@ -125,6 +133,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     session.borrow().show_state(&window);
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
+    window.on_load_disk(with_session(&window, &session, Session::load_disk));
 
     // The timer stops when it is dropped, so it has to outlive the event loop.
     let timer = Timer::default();

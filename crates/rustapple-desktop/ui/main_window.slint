@@ -15,6 +15,7 @@ export component MainWindow inherits Window {
 
     callback toggle-pause();
     callback reset();
+    callback load-disk();
 
     title: "RustApple II";
     preferred-width: 1160px;
@@ -29,6 +30,7 @@ export component MainWindow inherits Window {
             can-run: root.can-run;
             toggle-pause => { root.toggle-pause(); }
             reset => { root.reset(); }
+            load-disk => { root.load-disk(); }
         }
 
         Display {
