@@ -18,6 +18,7 @@ pub mod keyboard;
 pub mod machine;
 pub mod mouse;
 pub mod rom;
+pub mod scsi;
 pub mod serial;
 pub mod sound;
 pub mod via;

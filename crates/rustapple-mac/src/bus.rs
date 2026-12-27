@@ -7,6 +7,7 @@ use crate::iwm::Iwm;
 use crate::keyboard::{Event, Keyboard};
 use crate::mouse::Mouse;
 use crate::rom::{ROM_SIZE, Rom};
+use crate::scsi::Scsi;
 use crate::serial::Serial;
 use crate::via::{Effect, PORT_A, PORT_B, Via, interrupt};
 use crate::video::MAIN_SCREEN;
@@ -71,6 +72,7 @@ enum Region {
     SerialRead,
     SerialWrite,
     Floppy,
+    Scsi,
     Via,
     /// Nothing, or a device that does not exist yet.
     Empty,
@@ -93,6 +95,8 @@ pub struct SystemBus {
     pub serial: Serial,
     /// The floppy disk controller.
     pub iwm: Iwm,
+    /// The SCSI port.
+    pub scsi: Scsi,
     /// Processor cycles that have not reached the interface adapter yet.
     cycles: u32,
 }
@@ -109,6 +113,7 @@ impl SystemBus {
             mouse: Mouse::default(),
             serial: Serial::default(),
             iwm: Iwm::default(),
+            scsi: Scsi::default(),
             cycles: 0,
         };
         bus.follow_ports();
@@ -122,6 +127,7 @@ impl SystemBus {
         self.serial = Serial::default();
         self.keyboard = Keyboard::default();
         self.iwm.reset();
+        self.scsi.reset();
         self.follow_ports();
     }
 
@@ -229,6 +235,7 @@ impl SystemBus {
             // The ROM is not repeated. The system takes a repetition as a sign
             // of a machine without a SCSI port.
             0x4 if address & 0xF_FFFF < ROM_SIZE as u32 => Region::Rom,
+            0x5 if address & 0x8_0000 != 0 => Region::Scsi,
             0x6 | 0x7 if has_overlay => Region::Ram,
             0x8 | 0x9 => Region::SerialRead,
             0xA | 0xB => Region::SerialWrite,
@@ -250,6 +257,12 @@ impl SystemBus {
         offset as usize % self.ram.len()
     }
 
+    /// Returns the register of the SCSI port and whether an access leaves the
+    /// handshake to the hardware (REQ-MAC-013).
+    fn scsi_register(address: u32) -> (u8, bool) {
+        ((address >> 4 & 7) as u8, address & 0x200 != 0)
+    }
+
     /// Returns the channel and whether data is meant for an address of the
     /// serial controller (REQ-MAC-010).
     fn serial_port(address: u32) -> (usize, bool) {
@@ -269,6 +282,10 @@ impl Bus for SystemBus {
                 self.via.read(register)
             }
             Region::Floppy => self.iwm.read((address >> 9 & 0x0F) as u8),
+            Region::Scsi => {
+                let (register, is_dma) = Self::scsi_register(address);
+                self.scsi.read(register, is_dma)
+            }
             Region::SerialRead => match Self::serial_port(address) {
                 (_, true) => 0,
                 (channel, false) => self.serial.read_control(channel),
@@ -302,6 +319,10 @@ impl Bus for SystemBus {
                 Effect::None => {}
             },
             Region::Floppy => self.iwm.write((address >> 9 & 0x0F) as u8, value),
+            Region::Scsi => {
+                let (register, is_dma) = Self::scsi_register(address);
+                self.scsi.write(register, is_dma, value);
+            }
             Region::SerialWrite => {
                 if let (channel, false) = Self::serial_port(address) {
                     self.serial.write_control(channel, value);
