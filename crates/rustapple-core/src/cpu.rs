@@ -169,6 +169,11 @@ impl Cpu {
                 self.status.set_zero_negative(self.x);
                 2
             }
+            // JMP to an absolute address
+            0x4C => {
+                self.pc = self.fetch_word(bus);
+                3
+            }
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -346,5 +351,14 @@ mod tests {
         assert_eq!(cpu.step(&mut bus), Ok(2));
         assert_eq!(cpu.x, 0);
         assert!(cpu.status.zero);
+    }
+
+    /// Checks that JMP continues at its operand (REQ-CORE-001,
+    /// REQ-CORE-002).
+    #[test]
+    fn jump_goes_to_the_operand() {
+        let (mut cpu, mut bus) = prepare(&[0x4C, 0x00, 0xC6]);
+        assert_eq!(cpu.step(&mut bus), Ok(3));
+        assert_eq!(cpu.pc, 0xC600);
     }
 }
