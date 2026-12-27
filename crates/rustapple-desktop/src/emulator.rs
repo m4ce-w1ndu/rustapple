@@ -7,6 +7,7 @@ use rustapple_core::diagnostic::diagnostic_rom;
 use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
 use rustapple_core::machine::{Machine, MachineConfig};
 use rustapple_core::rom::{Model, SystemRom};
+use rustapple_core::video::Monitor;
 
 use crate::media::Media;
 
@@ -104,6 +105,7 @@ impl Emulator {
         machine.bus.disk = std::mem::take(&mut self.machine.bus.disk);
         // The new machine has reset an empty card, so reset the real one too.
         machine.bus.disk.reset();
+        machine.monitor = self.machine.monitor;
         self.machine = machine;
         self.state = RunState::Running;
     }
@@ -160,6 +162,18 @@ impl Emulator {
     /// (REQ-CORE-002, REQ-UI-005).
     pub fn cycles(&self) -> u64 {
         self.machine.cycles()
+    }
+
+    /// Switches to the next type of monitor and returns it (REQ-UI-011).
+    pub fn next_monitor(&mut self, video: &mut impl VideoOutput) -> Monitor {
+        self.machine.monitor = match self.machine.monitor {
+            Monitor::Colour => Monitor::White,
+            Monitor::White => Monitor::Green,
+            Monitor::Green => Monitor::Amber,
+            Monitor::Amber => Monitor::Colour,
+        };
+        self.machine.refresh(video);
+        self.machine.monitor
     }
 }
 
@@ -317,5 +331,19 @@ mod tests {
         emulator.eject(0);
         assert!(emulator.machine.bus.disk.drive_mut(0).disk().is_none());
         assert!(emulator.machine.bus.disk.drive_mut(1).disk().is_some());
+    }
+
+    /// Checks that the monitors take turns, are shown at once and outlast a
+    /// restart (REQ-UI-011).
+    #[test]
+    fn monitors_take_turns() {
+        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
+        let mut video = FrameCounter::default();
+        assert_eq!(emulator.next_monitor(&mut video), Monitor::White);
+        assert_eq!(video.0, 1);
+        emulator.restart();
+        assert_eq!(emulator.next_monitor(&mut video), Monitor::Green);
+        assert_eq!(emulator.next_monitor(&mut video), Monitor::Amber);
+        assert_eq!(emulator.next_monitor(&mut video), Monitor::Colour);
     }
 }
