@@ -1,6 +1,12 @@
 # System ROMs and BASIC
 
-An Apple II keeps its startup code and its BASIC in ROM. Apple holds the copyright to these ROMs, so RustApple II does not include them. This document describes the files it needs, where to put them and how to reach a BASIC prompt.
+An Apple II keeps its startup code and its BASIC in ROM. RustApple II has a ROM of its own, so it works without any files. Software for the Apple II, including nearly everything on disks, expects Apple's ROM. Apple holds the copyright to that, so it is not included. This document describes the built-in ROM, the files you can add, where to put them and how to reach a BASIC prompt.
+
+## The built-in ROM
+
+Choose RustApple BASIC in the launcher. The machine shows the logo for about two seconds, or until you press a key, and then the prompt `II>`. This is an integer BASIC written for this project. `HELP` lists its words. A line that starts with a number is stored, and `RUN` starts the program.
+
+The ROM can be a II Plus, a IIe or an enhanced IIe. It answers at the addresses that short machine programs use most, such as `$FDED` to print a character, but it is not a copy of Apple's ROM and does not start DOS or ProDOS.
 
 ## The files
 
@@ -17,9 +23,9 @@ A 12K file holds the addresses `$D000` to `$FFFF` in order. A 16K file holds `$C
 
 Disks need one more file, the 256 byte boot ROM of the Disk II controller for 16 sector disks. It is recognised by its size. BASIC works without it.
 
-## Loading them at startup
+## The ROM folder
 
-At startup, the program looks for two files with fixed names in the ROM folder:
+You can choose both files in the launcher and save them with a profile. If you do not choose any, the launcher looks for two files with fixed names in the ROM folder:
 
 ```text
 rustapple-ii/roms/
@@ -29,33 +35,31 @@ rustapple-ii/roms/
 
 The folder is inside `~/.config` on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows. The program does not create it. To use another folder, set the environment variable `RUSTAPPLE_ROM_DIR` to its path, which then takes the place of the whole path above.
 
-You can also load a ROM with the ROM button or name it on the command line. A file on the command line wins over one in the folder.
+You can also name ROMs on the command line, which skips the launcher, or load another one from the Media menu while the machine runs.
 
 ## Reaching BASIC
 
-Without a disk ROM, the Apple II Plus and both versions of the IIe go straight to Applesoft and show its `]` prompt. With a disk ROM they first try to start from drive 1. If there is no disk, the drive keeps turning, as it does on the real machine. Press Reset to stop it and get the prompt.
+Choose your own ROM in the launcher to go straight to its prompt. The Apple II Plus and both versions of the IIe show the `]` of Applesoft, even if there are cards in the slots. If you start from a disk instead and the drive is empty, it keeps turning, as it does on the real machine. Press Reset to stop it and get the prompt.
 
 The original Apple II starts in its monitor, which has a `*` prompt and does not clear the screen. Press Control and B together, then Return, to start Integer BASIC with its `>` prompt.
 
 ```mermaid
 flowchart TD
-    start[Program starts] --> found{System ROM in the folder or on the command line?}
-    found -- No --> screen[Show the start screen]
-    screen --> choose[User chooses a ROM file]
-    choose --> size{12K or 16K?}
-    found -- Yes --> size
-    size -- No --> error[Show the reason and keep the current ROM]
-    size -- Yes --> model[Read the model from the ROM and build the machine]
-    model --> vector[Processor starts at the address in $FFFC]
-    vector --> original{Original Apple II?}
+    launcher[Launcher] --> choice{Start from}
+    choice -- RustApple BASIC --> builtin[Build the machine with the built-in ROM]
+    builtin --> logo[Logo]
+    logo --> own[RustApple BASIC prompt]
+    choice -- Your own ROM --> rom{12K or 16K file?}
+    choice -- Floppy or hard disk --> rom
+    rom -- No --> error[Say what is wrong and stay in the launcher]
+    rom -- Yes --> model[Read the model from the ROM and build the machine]
+    model --> disk{Start from a disk?}
+    disk -- Yes --> boot[The ROM starts the chosen card]
+    disk -- No --> original{Original Apple II?}
+    original -- No --> applesoft[Applesoft prompt]
     original -- Yes --> monitor[Monitor prompt]
     monitor -- Control+B and Return --> integer[Integer BASIC prompt]
-    original -- No --> disk{Disk ROM installed?}
-    disk -- No --> applesoft[Applesoft prompt]
-    disk -- Yes --> inserted{Disk in drive 1?}
-    inserted -- Yes --> boot[Start from the disk]
-    inserted -- No --> waiting[Drive keeps turning]
-    waiting -- Reset --> applesoft
+    boot -- Reset --> applesoft
 ```
 
 To see that it works, type `PRINT 6*7` and press Return. On a IIe, `PR#3` switches to 80 columns.

@@ -4,7 +4,7 @@
 
 RustApple II is an Apple II emulator written in Rust, with a user interface made in Slint. It targets Linux, Windows and macOS, and is laid out so that iOS and Android can follow.
 
-It emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with a Disk II controller and two drives, colour graphics, 80 column text and sound. It runs the BASIC in the ROM of each model and starts DOS 3.3. Disks can only be read for now. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
+It emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with 48 KB to 1 MB of memory, floppy and hard disk controllers, colour graphics, 80 column text and sound. It comes with a BASIC of its own, so it works without any files. With Apple's ROMs it runs their BASIC and starts DOS 3.3. A debugger, a memory explorer and a workspace for learning 6502 assembly are built in. Disks can only be read for now. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
 
 ## Building
 
@@ -19,17 +19,25 @@ A debug build works too, but uses several times as much processor time.
 
 ## Running
 
-No Apple ROMs or disk images are included. You need the system ROM of the model you want, with 12K or 16K, and the 256 byte ROM of the Disk II controller if you use disks. To have them loaded at every start, save them as `system.rom` and `disk2.rom` in the folder `~/.config/rustapple-ii/roms`. The [ROM guide](docs/roms.md) gives the folder for other systems and explains how each model reaches BASIC.
+The program opens with a launcher. Press Start to try the built-in BASIC, or choose a disk or ROM file, the model, the memory and the cards first. If you give the machine a name and save it, it appears in the list on the left. F2 brings you back to the launcher at any time.
 
-You can also load ROMs with the ROM button, or name them on the command line together with up to two disks:
+No Apple ROMs or disk images are included. To start from a disk you need the system ROM of the model you want, with 12K or 16K. Floppy disks also need the 256 byte ROM of the Disk II controller. Save them as `system.rom` and `disk2.rom` in the folder `~/.config/rustapple-ii/roms`, and the launcher finds them by itself. The [ROM guide](docs/roms.md) gives the folder for other systems and describes the built-in BASIC.
+
+Files on the command line skip the launcher:
 
 ```sh
 cargo run --release -p rustapple-desktop -- apple2plus.rom disk2.rom dos33.dsk
 ```
 
-Click a drive in the toolbar to insert a disk, and the symbol beside its name to eject it. Disk images can be `.dsk`, `.do`, `.po` or `.nib` files. After changing the disk in drive 1, press Restart to start from it.
+Floppy disk images can be `.dsk`, `.do`, `.po` or `.nib` files, and hard disk images `.hdv`, `.po` or `.2mg` files in ProDOS order. Click a drive in the command bar to insert a disk, and the symbol beside its name to eject it. After changing the disk in drive 1, press Restart to start from it.
 
-The buttons on the right switch the sound, the type of monitor and the scaling. The display normally fills the window at the 4:3 proportions of a monitor. Integer scaling makes every pixel exactly the same size instead.
+The View menu has the monitor type, the scaling and the dark appearance. The display normally fills the window at the 4:3 proportions of a monitor. Whole-number scaling makes every pixel exactly the same size instead.
+
+## Looking inside
+
+Three tools share a drawer at the right edge. The debugger (F6) shows the registers, the flags and the program, and stops at breakpoints, which you set by clicking a line. F5 pauses, F11 executes one instruction, and F10 does the same but treats a subroutine as one step. The memory explorer (F7) highlights bytes as they change. The assembly workspace (F8) offers explained examples to run, step through and change. Undo brings back the machine as it was before your program.
+
+## Good to know
 
 The Apple II and II Plus have no lowercase letters. Software written for the IIe may show punctuation in their place on those models.
 
