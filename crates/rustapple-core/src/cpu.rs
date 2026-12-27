@@ -151,6 +151,18 @@ impl Cpu {
                 self.status.set_zero_negative(self.x);
                 2
             }
+            // LDA and STA with an absolute address
+            0xAD => {
+                let source = self.fetch_word(bus);
+                self.a = bus.read(source);
+                self.status.set_zero_negative(self.a);
+                4
+            }
+            0x8D => {
+                let target = self.fetch_word(bus);
+                bus.write(target, self.a);
+                4
+            }
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -163,6 +175,13 @@ impl Cpu {
     fn fetch_byte(&mut self, bus: &mut impl Bus) -> u8 {
         let value = bus.read(self.pc);
         self.pc = self.pc.wrapping_add(1);
+        value
+    }
+
+    /// Fetches a 16-bit operand and moves past it (REQ-CORE-001).
+    fn fetch_word(&mut self, bus: &mut impl Bus) -> u16 {
+        let value = bus.read_word(self.pc);
+        self.pc = self.pc.wrapping_add(2);
         value
     }
 }
@@ -299,5 +318,16 @@ mod tests {
         assert_eq!(cpu.step(&mut bus), Ok(2));
         assert_eq!(cpu.x, 0);
         assert!(cpu.status.zero);
+    }
+
+    /// Checks that a byte can be copied through the accumulator
+    /// (REQ-CORE-001, REQ-CORE-002).
+    #[test]
+    fn absolute_load_and_store() {
+        let (mut cpu, mut bus) = prepare(&[0xAD, 0x00, 0x20, 0x8D, 0x01, 0x20]);
+        bus.write(0x2000, 0x42);
+        assert_eq!(cpu.step(&mut bus), Ok(4));
+        assert_eq!(cpu.step(&mut bus), Ok(4));
+        assert_eq!(bus.read(0x2001), 0x42);
     }
 }
