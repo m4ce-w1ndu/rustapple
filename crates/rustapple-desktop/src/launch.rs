@@ -90,23 +90,27 @@ impl Launch<'_> {
     /// quick enough to run after every change.
     pub fn problem(&self) -> Option<String> {
         let profile = self.profile;
+        if profile.start == StartChoice::Basic {
+            return None;
+        }
         let slots = profile.slots();
-        let files = [&profile.disk_rom]
+        let files = [&profile.system_rom, &profile.disk_rom]
             .into_iter()
             .chain(&profile.floppies)
-            .chain(&profile.volumes)
-            .chain((profile.start != StartChoice::Basic).then_some(&profile.system_rom));
+            .chain(&profile.volumes);
         for path in files {
             if !path.as_os_str().is_empty() && !path.is_file() {
                 return Some(format!("{} cannot be found.", file_name(path)));
             }
         }
         let message = match profile.start {
-            StartChoice::Basic => return None,
             _ if self.system_rom().is_none() => {
                 "Choose a system ROM. Disks and other software for the Apple II need Apple's own."
             }
-            StartChoice::Rom => return None,
+            _ if self.model().is_iie() && slots.card(3) != CardKind::Empty => {
+                "Use another slot than 3. The Apple IIe keeps its 80-column firmware there."
+            }
+            StartChoice::Basic | StartChoice::Rom => return None,
             StartChoice::Floppy => {
                 if slots.slot_of(CardKind::DiskII).is_none() {
                     "Put a Disk II controller in one of the slots."
@@ -153,7 +157,7 @@ impl Launch<'_> {
             slots,
             start_from,
         };
-        let mut emulator = match self.system_rom() {
+        let emulator = match self.system_rom() {
             None => {
                 let model = profile.model.model();
                 Emulator::with_builtin_rom(config(model), model)
@@ -164,19 +168,32 @@ impl Launch<'_> {
             }
         };
 
-        // The machine starts only when all of these are in place, because each
-        // of them can restart it.
-        if let Some(path) = self.disk_rom() {
-            match read(&path)? {
-                rom @ Media::DiskRom(_) => emulator.load(rom, 0),
-                _ => return Err(format!("{} is not a Disk II ROM.", file_name(&path))),
-            };
-        }
         let mut launched = Launched {
             emulator,
             floppies: Default::default(),
             volumes: Default::default(),
         };
+        // Software on disks calls Apple's ROM, so the built-in BASIC does not
+        // need them.
+        if profile.start != StartChoice::Basic {
+            self.load_media(&mut launched)?;
+        }
+        // Each of the files can restart the machine, so it starts for good only
+        // now that all of them are in place.
+        launched.emulator.restart();
+        Ok(launched)
+    }
+
+    /// Reads the controller's ROM and all disks (REQ-DISK-002, REQ-DISK-005,
+    /// REQ-UI-013).
+    fn load_media(&self, launched: &mut Launched) -> Result<(), String> {
+        let profile = self.profile;
+        if let Some(path) = self.disk_rom() {
+            match read(&path)? {
+                rom @ Media::DiskRom(_) => launched.emulator.load(rom, 0),
+                _ => return Err(format!("{} is not a Disk II ROM.", file_name(&path))),
+            };
+        }
         for drive in 0..2 {
             let path = &profile.floppies[drive];
             if !path.as_os_str().is_empty() {
@@ -195,8 +212,7 @@ impl Launch<'_> {
                 launched.volumes[drive] = file_name(path);
             }
         }
-        launched.emulator.restart();
-        Ok(launched)
+        Ok(())
     }
 
     /// Reads the system ROM (REQ-CORE-005, REQ-UI-013).
