@@ -8,6 +8,8 @@ use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
 use rustapple_core::machine::{Machine, MachineConfig};
 use rustapple_core::memory::RomSizeError;
 
+use crate::media::Media;
+
 /// Whether the machine is running (REQ-UI-003, REQ-UI-005).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunState {
@@ -112,6 +114,35 @@ impl Emulator {
         machine.bus.disk.reset();
         self.machine = machine;
         self.state = RunState::Running;
+    }
+
+    /// Puts a disk in a drive or installs a ROM (REQ-DISK-002, REQ-UI-004,
+    /// REQ-UI-010).
+    ///
+    /// `drive` is 0 or 1 and matters only for disks. A new ROM takes effect
+    /// when the machine starts, so it is restarted. Returns a sentence for the
+    /// status line.
+    pub fn load(&mut self, media: Media, drive: usize) -> String {
+        match media {
+            Media::Disk(disk) => {
+                self.machine.bus.disk.drive_mut(drive).insert(disk);
+                format!("Disk inserted in drive {}.", drive + 1)
+            }
+            Media::SystemRom(rom) => {
+                self.rom = rom;
+                self.restart();
+                "System ROM loaded.".to_owned()
+            }
+            Media::DiskRom(rom) => {
+                self.machine
+                    .bus
+                    .disk
+                    .load_boot_rom(&rom)
+                    .expect("the size was checked when the file was read");
+                self.restart();
+                "Disk II ROM loaded.".to_owned()
+            }
+        }
     }
 }
 
@@ -237,5 +268,21 @@ mod tests {
         assert_eq!(emulator.state(), RunState::Running);
         assert_eq!(emulator.machine.bus.memory.read(0x0300), 0);
         assert!(emulator.machine.bus.disk.drive_mut(0).disk().is_some());
+    }
+
+    /// Checks that a disk goes to the chosen drive and that a ROM starts the
+    /// machine again (REQ-UI-004, REQ-UI-010).
+    #[test]
+    fn media_goes_to_its_place() {
+        let mut emulator = Emulator::with_diagnostic_rom();
+        let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
+        let message = emulator.load(Media::Disk(disk), 1);
+        assert_eq!(message, "Disk inserted in drive 2.");
+        assert!(emulator.machine.bus.disk.drive_mut(1).disk().is_some());
+
+        emulator.load(Media::DiskRom(vec![7; 256]), 0);
+        assert_eq!(emulator.machine.bus.disk.read_boot_rom(0), 7);
+        emulator.load(Media::SystemRom(FAULTY_ROM.to_vec()), 0);
+        assert_eq!(emulator.machine.cpu.pc, 0xD2D2);
     }
 }

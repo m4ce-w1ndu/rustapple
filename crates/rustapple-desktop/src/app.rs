@@ -1,6 +1,7 @@
 //! Creates the main window and connects it to the emulator.
 
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use crate::audio::SilentAudio;
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
 use crate::keyboard::{KeyQueue, translate};
+use crate::media::{Media, read_media};
 use crate::pacer::FramePacer;
 
 /// The code Slint generates from the files in `ui`.
@@ -79,6 +81,38 @@ impl Session {
         self.emulator.reset();
         self.pacer.restart();
         self.show_state(window);
+    }
+
+    /// Loads a disk or ROM file and reports the outcome (REQ-UI-004,
+    /// REQ-UI-005, REQ-UI-010).
+    ///
+    /// Returns whether the file was a disk that is now in the drive. Nothing
+    /// changes if the file cannot be used.
+    fn load_file(&mut self, window: &MainWindow, path: &Path, drive: usize) -> bool {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name = name.to_string_lossy();
+        let (message, is_disk) = match read_media(path) {
+            Ok(media) => {
+                let is_disk = matches!(media, Media::Disk(_));
+                (self.emulator.load(media, drive), is_disk)
+            }
+            Err(error) => (format!("Cannot use {name}: {error}."), false),
+        };
+        self.show_state(window);
+        window.set_status(message.into());
+        is_disk
+    }
+
+    /// Loads the files named on the command line (REQ-UI-010).
+    ///
+    /// The first disk goes in drive 1 and the second in drive 2.
+    fn load_arguments(&mut self, window: &MainWindow, paths: impl Iterator<Item = PathBuf>) {
+        let mut drive = 0;
+        for path in paths {
+            if self.load_file(window, &path, drive) {
+                drive = 1;
+            }
+        }
     }
 
     /// Handles the Restart button (REQ-UI-009).
@@ -164,6 +198,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let session = Rc::new(RefCell::new(Session::new()));
 
     session.borrow().show_state(&window);
+    session
+        .borrow_mut()
+        .load_arguments(&window, std::env::args_os().skip(1).map(PathBuf::from));
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
     window.on_restart(with_session(&window, &session, Session::restart));
