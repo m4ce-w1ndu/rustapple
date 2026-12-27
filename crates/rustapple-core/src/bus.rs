@@ -70,6 +70,18 @@ impl SystemBus {
         self.disk.advance(cycles);
     }
 
+    /// Returns the display switches as the video circuit sees them
+    /// (REQ-CORE-006, REQ-VIDEO-003).
+    ///
+    /// While the page two switch chooses between memory banks, the screen
+    /// stays on page one.
+    pub fn visible_display(&self) -> DisplaySwitches {
+        DisplaySwitches {
+            page2: self.display.page2 && !self.banks.store_80,
+            ..self.display
+        }
+    }
+
     /// Performs the side effects that reads and writes of an address share
     /// (REQ-CORE-007).
     ///

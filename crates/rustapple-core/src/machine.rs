@@ -4,7 +4,7 @@ use crate::bus::SystemBus;
 use crate::cpu::{Cpu, CpuError, CpuVariant};
 use crate::host::{AudioOutput, InputSource, VideoOutput};
 use crate::rom::{Model, SystemRom};
-use crate::timing::CYCLES_PER_FRAME;
+use crate::timing::{CYCLES_PER_FRAME, CYCLES_PER_LINE};
 use crate::video::{FRAME_HEIGHT, FrameBuffer, Screen, flash_phase};
 
 /// Settings chosen when a machine is created.
@@ -38,6 +38,8 @@ pub struct Machine {
     /// The cycle count at which the current frame ends.
     frame_end: u64,
     frame: FrameBuffer,
+    /// The first line of the current frame that has not been drawn.
+    next_line: usize,
     /// Frames completed since the machine was created.
     frame_number: u64,
 }
@@ -62,6 +64,7 @@ impl Machine {
             cycles: 0,
             frame_end: 0,
             frame: FrameBuffer::new(),
+            next_line: 0,
             frame_number: 0,
         };
         machine.reset();
@@ -95,27 +98,44 @@ impl Machine {
         self.bus.advance(cycles);
     }
 
-    /// Executes instructions until one frame's worth of cycles has passed
-    /// (REQ-CORE-008).
+    /// Executes instructions until one frame's worth of cycles has passed, and
+    /// draws the picture along the way (REQ-CORE-008, REQ-VIDEO-004).
     ///
     /// The end of the frame is a fixed point in time. If the last instruction
     /// passes it, the next frame starts late and is shorter, so no cycles are
     /// gained or lost.
     fn run_frame_cycles(&mut self) -> Result<(), CpuError> {
         self.frame_end += u64::from(CYCLES_PER_FRAME);
+        self.next_line = 0;
         while self.cycles < self.frame_end {
             let cycles = self.cpu.step(&mut self.bus)?;
             self.advance(cycles);
+            self.draw_finished_lines();
         }
         Ok(())
     }
 
+    /// Draws the lines that the video circuit has completed since the last
+    /// call (REQ-VIDEO-004).
+    ///
+    /// A line is drawn with the switches as they are at its end, so a program
+    /// can change the display between one line and the next.
+    fn draw_finished_lines(&mut self) {
+        let frame_start = self.frame_end - u64::from(CYCLES_PER_FRAME);
+        let finished = (self.cycles - frame_start) / u64::from(CYCLES_PER_LINE);
+        while self.next_line < FRAME_HEIGHT && (self.next_line as u64) < finished {
+            let screen = Screen {
+                memory: &self.bus.memory,
+                switches: self.bus.visible_display(),
+                flash: flash_phase(self.frame_number),
+            };
+            screen.draw_line(&mut self.frame, self.next_line);
+            self.next_line += 1;
+        }
+    }
+
     /// Runs one video frame and exchanges input, picture and sound with the
     /// host (REQ-CORE-008, REQ-PLAT-004).
-    ///
-    /// The picture shows display memory as it is at the end of the frame
-    /// (REQ-VIDEO-003). Changes made while the beam moves down the screen are
-    /// not reproduced yet.
     ///
     /// # Errors
     ///
@@ -135,14 +155,6 @@ impl Machine {
 
         self.run_frame_cycles()?;
 
-        let screen = Screen {
-            memory: &self.bus.memory,
-            switches: self.bus.display,
-            flash: flash_phase(self.frame_number),
-        };
-        for y in 0..FRAME_HEIGHT {
-            screen.draw_line(&mut self.frame, y);
-        }
         self.frame_number += 1;
         video.present(&self.frame);
 
@@ -158,6 +170,7 @@ mod tests {
     use crate::banking::Bank;
     use crate::host::InputState;
     use crate::rom::MAIN_ROM_SIZE;
+    use crate::video::FRAME_WIDTH;
 
     /// Returns a machine whose ROM starts `program` at `$D000` on reset
     /// (REQ-MAINT-002, REQ-MAINT-004).
@@ -268,5 +281,27 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(video.frames, 0);
         assert_eq!(machine.cpu.pc, 0xD000);
+    }
+
+    /// Checks that a change of display mode affects only the lines below it
+    /// (REQ-VIDEO-004).
+    #[test]
+    fn mode_changes_apply_from_the_current_line() {
+        // Wait in a loop of 1,279 cycles five times, about 98 lines, and then
+        // switch to graphics: LDY #5, LDX #0, INX, BNE, DEY, BNE, LDA $C050,
+        // JMP to itself.
+        let mut machine = machine_with(&[
+            0xA0, 0x05, 0xA2, 0x00, 0xE8, 0xD0, 0xFD, 0x88, 0xD0, 0xF8, 0xAD, 0x50, 0xC0, 0x4C,
+            0x0D, 0xD0,
+        ]);
+        machine.bus.display.text = true;
+        machine.run_frame_cycles().unwrap();
+        // Zeros are inverse @ signs as text, and black blocks in lo-res.
+        let is_black = |y: usize| {
+            let start = y * FRAME_WIDTH * 4;
+            machine.frame.as_bytes()[start..start + 3] == [0, 0, 0]
+        };
+        assert!(!is_black(80));
+        assert!(is_black(120));
     }
 }
