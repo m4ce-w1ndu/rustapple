@@ -14,3 +14,13 @@ cargo test --workspace
 ```
 
 No Apple ROMs or disk images are included.
+
+## License
+
+RustApple II is available under the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer. Unless you say otherwise, anything you contribute is offered under both.
+
+The desktop program uses Slint under the [Slint Royalty-free License 2.0](https://github.com/slint-ui/slint/blob/master/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md), which asks for the attribution below. Anyone who distributes their own build must follow that license too, or use Slint under one of its other licenses.
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+
+LinApple served as a reference for how the hardware behaves. It is licensed under GPL version 2, so its code must not be copied into this project.
