@@ -4,13 +4,14 @@
 //! and output range from `$C000` to `$CFFF` is not memory and is handled by the
 //! system bus.
 
+use crate::banking::Bank;
 use crate::rom::SystemRom;
 
-/// Size of the main RAM bank in bytes.
+/// Size of one RAM bank in bytes.
 ///
-/// The Apple II Plus shows 48K of it directly. The top 16K belongs to the
-/// language card.
-const RAM_SIZE: usize = 0x1_0000;
+/// The machine shows 48K of it directly. The top 16K belongs to the language
+/// card.
+const BANK_SIZE: usize = 0x1_0000;
 
 /// First address of the input and output range, just past visible RAM.
 const IO_START: u16 = 0xC000;
@@ -83,6 +84,8 @@ impl Default for LanguageCard {
 /// The RAM and ROM of the emulated machine (REQ-CORE-004, REQ-CORE-006).
 #[derive(Debug, Clone)]
 pub struct Memory {
+    /// The main bank followed by the auxiliary bank, which models before the
+    /// IIe never select.
     ram: Box<[u8]>,
     rom: SystemRom,
     card: LanguageCard,
@@ -96,36 +99,39 @@ impl Memory {
     /// identical, as REQ-CORE-008 asks.
     pub fn new(rom: SystemRom) -> Self {
         Self {
-            ram: vec![0; RAM_SIZE].into_boxed_slice(),
+            ram: vec![0; BANK_SIZE * 2].into_boxed_slice(),
             rom,
             card: LanguageCard::default(),
         }
     }
 
-    /// Reads the byte at `address` (REQ-CORE-004, REQ-CORE-006).
+    /// Reads the byte at `address`, taking RAM from the given bank
+    /// (REQ-CORE-004, REQ-CORE-006).
     ///
     /// Addresses with nothing behind them read as zero. The real machine would
     /// return whatever the video circuit had last put on the bus.
-    pub fn read(&self, address: u16) -> u8 {
+    pub fn read(&self, bank: Bank, address: u16) -> u8 {
         match address {
-            0..IO_START => self.ram[usize::from(address)],
-            ROM_START.. if self.card.read_ram => self.ram[self.card.ram_index(address)],
+            0..IO_START => self.ram[bank_start(bank) + usize::from(address)],
+            ROM_START.. if self.card.read_ram => {
+                self.ram[bank_start(bank) + self.card.ram_index(address)]
+            }
             ROM_START.. => self.rom.read(address),
             _ => 0,
         }
     }
 
-    /// Writes `value` to `address` if RAM can be written there (REQ-CORE-004,
-    /// REQ-CORE-006).
+    /// Writes `value` to `address` in the given bank if RAM can be written
+    /// there (REQ-CORE-004, REQ-CORE-006).
     ///
     /// Writes to any other address are ignored. The language card can accept
     /// writes while reads still come from ROM, which programs use to copy the
     /// ROM into RAM.
-    pub fn write(&mut self, address: u16, value: u8) {
+    pub fn write(&mut self, bank: Bank, address: u16, value: u8) {
         match address {
-            0..IO_START => self.ram[usize::from(address)] = value,
+            0..IO_START => self.ram[bank_start(bank) + usize::from(address)] = value,
             ROM_START.. if self.card.write_ram => {
-                self.ram[self.card.ram_index(address)] = value;
+                self.ram[bank_start(bank) + self.card.ram_index(address)] = value;
             }
             _ => {}
         }
@@ -135,6 +141,14 @@ impl Memory {
     /// (REQ-CORE-006, REQ-CORE-007).
     pub fn access_language_card(&mut self, address: u16, is_write: bool) {
         self.card.access(address, is_write);
+    }
+}
+
+/// Returns where a bank starts in the RAM array (REQ-CORE-006).
+fn bank_start(bank: Bank) -> usize {
+    match bank {
+        Bank::Main => 0,
+        Bank::Aux => BANK_SIZE,
     }
 }
 
@@ -153,10 +167,10 @@ mod tests {
     #[test]
     fn ram_keeps_written_bytes() {
         let mut memory = memory_with_rom(0);
-        memory.write(0x0000, 0x12);
-        memory.write(0xBFFF, 0x34);
-        assert_eq!(memory.read(0x0000), 0x12);
-        assert_eq!(memory.read(0xBFFF), 0x34);
+        memory.write(Bank::Main, 0x0000, 0x12);
+        memory.write(Bank::Main, 0xBFFF, 0x34);
+        assert_eq!(memory.read(Bank::Main, 0x0000), 0x12);
+        assert_eq!(memory.read(Bank::Main, 0xBFFF), 0x34);
     }
 
     /// Checks that ROM fills the top of the address space and ignores writes
@@ -166,9 +180,9 @@ mod tests {
         let mut memory = memory_with_rom(0xAA);
         // The language card would accept writes in its power-on state.
         memory.access_language_card(0xC082, false);
-        memory.write(0xD000, 0x00);
-        assert_eq!(memory.read(0xD000), 0xAA);
-        assert_eq!(memory.read(0xFFFF), 0xAA);
+        memory.write(Bank::Main, 0xD000, 0x00);
+        assert_eq!(memory.read(Bank::Main, 0xD000), 0xAA);
+        assert_eq!(memory.read(Bank::Main, 0xFFFF), 0xAA);
     }
 
     /// Checks that writes need two reads in a row to be enabled
@@ -178,18 +192,18 @@ mod tests {
         let mut memory = memory_with_rom(0);
         memory.access_language_card(0xC080, false);
         memory.access_language_card(0xC083, false);
-        memory.write(0xE000, 1);
-        assert_eq!(memory.read(0xE000), 0);
+        memory.write(Bank::Main, 0xE000, 1);
+        assert_eq!(memory.read(Bank::Main, 0xE000), 0);
 
         // A write in between starts the sequence again.
         memory.access_language_card(0xC083, true);
         memory.access_language_card(0xC083, false);
-        memory.write(0xE000, 1);
-        assert_eq!(memory.read(0xE000), 0);
+        memory.write(Bank::Main, 0xE000, 1);
+        assert_eq!(memory.read(Bank::Main, 0xE000), 0);
 
         memory.access_language_card(0xC083, false);
-        memory.write(0xE000, 1);
-        assert_eq!(memory.read(0xE000), 1);
+        memory.write(Bank::Main, 0xE000, 1);
+        assert_eq!(memory.read(Bank::Main, 0xE000), 1);
     }
 
     /// Checks that the two banks at `$D000` are separate and share the RAM
@@ -200,13 +214,25 @@ mod tests {
         for (switch, value) in [(0xC083, 2), (0xC08B, 1)] {
             memory.access_language_card(switch, false);
             memory.access_language_card(switch, false);
-            memory.write(0xD000, value);
-            memory.write(0xFFFF, value);
+            memory.write(Bank::Main, 0xD000, value);
+            memory.write(Bank::Main, 0xFFFF, value);
         }
-        assert_eq!((memory.read(0xD000), memory.read(0xFFFF)), (1, 1));
+        assert_eq!(
+            (
+                memory.read(Bank::Main, 0xD000),
+                memory.read(Bank::Main, 0xFFFF)
+            ),
+            (1, 1)
+        );
         memory.access_language_card(0xC080, false);
-        assert_eq!((memory.read(0xD000), memory.read(0xFFFF)), (2, 1));
+        assert_eq!(
+            (
+                memory.read(Bank::Main, 0xD000),
+                memory.read(Bank::Main, 0xFFFF)
+            ),
+            (2, 1)
+        );
         memory.access_language_card(0xC082, false);
-        assert_eq!(memory.read(0xD000), 0xEE);
+        assert_eq!(memory.read(Bank::Main, 0xD000), 0xEE);
     }
 }

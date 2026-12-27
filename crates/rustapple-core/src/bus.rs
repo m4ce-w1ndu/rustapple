@@ -1,5 +1,6 @@
 //! The system bus, which connects the processor to memory and devices.
 
+use crate::banking::BankSwitches;
 use crate::cpu::Bus;
 use crate::disk::controller::DiskController;
 use crate::display::DisplaySwitches;
@@ -12,8 +13,11 @@ use crate::speaker::Speaker;
 /// (REQ-CORE-004, REQ-CORE-007).
 #[derive(Debug, Clone)]
 pub struct SystemBus {
+    is_iie: bool,
     /// RAM and ROM.
     pub memory: Memory,
+    /// The memory switches of the Apple IIe.
+    pub banks: BankSwitches,
     /// The display soft switches.
     pub display: DisplaySwitches,
     /// The keyboard latch.
@@ -31,7 +35,9 @@ impl SystemBus {
     /// `sample_rate` (REQ-CORE-004, REQ-CORE-005, REQ-CORE-011).
     pub fn new(rom: SystemRom, sample_rate: u32) -> Self {
         Self {
+            is_iie: rom.model().is_iie(),
             memory: Memory::new(rom),
+            banks: BankSwitches::default(),
             display: DisplaySwitches::default(),
             keyboard: KeyboardLatch::default(),
             buttons: [false; 3],
@@ -80,7 +86,10 @@ impl Bus for SystemBus {
             }
             0xC0E0..=0xC0EF => self.disk.access(address),
             0xC600..=0xC6FF => self.disk.read_boot_rom(address as u8),
-            _ => self.memory.read(address),
+            _ => {
+                let bank = self.banks.read_bank(address, self.display);
+                self.memory.read(bank, address)
+            }
         }
     }
 
@@ -89,10 +98,14 @@ impl Bus for SystemBus {
     fn write(&mut self, address: u16, value: u8) {
         self.touch(address, true);
         match address {
+            0xC000..=0xC00B if self.is_iie => self.banks.access(address),
             0xC0E0..=0xC0EF => {
                 self.disk.access(address);
             }
-            _ => self.memory.write(address, value),
+            _ => {
+                let bank = self.banks.write_bank(address, self.display);
+                self.memory.write(bank, address, value);
+            }
         }
     }
 }
@@ -148,5 +161,27 @@ mod tests {
         assert_eq!(bus.read(0xC600), 0x5A);
         bus.read(0xC0E9);
         assert!(bus.disk.is_spinning());
+    }
+
+    /// Returns the bus of an Apple IIe whose firmware is filled with `$F1`
+    /// (REQ-MAINT-002).
+    fn iie_bus() -> SystemBus {
+        let mut image = vec![0xF1; 0x4000];
+        image[0x1000..].fill(0);
+        SystemBus::new(SystemRom::from_image(&image).unwrap(), 44_100)
+    }
+
+    /// Checks that a byte written to auxiliary memory is separate from main
+    /// memory, and that a II Plus ignores the switches (REQ-CORE-006).
+    #[test]
+    fn auxiliary_memory_is_separate() {
+        for (mut bus, main_value) in [(iie_bus(), 1), (bus(), 2)] {
+            bus.write(0x1000, 1);
+            bus.write(0xC005, 0);
+            bus.write(0x1000, 2);
+            assert_eq!(bus.read(0x1000), main_value);
+            bus.write(0xC003, 0);
+            assert_eq!(bus.read(0x1000), 2);
+        }
     }
 }

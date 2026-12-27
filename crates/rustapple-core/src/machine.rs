@@ -157,6 +157,7 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::banking::Bank;
     use crate::host::InputState;
     use crate::rom::MAIN_ROM_SIZE;
 
@@ -177,11 +178,11 @@ mod tests {
     #[test]
     fn reset_keeps_ram() {
         let mut machine = machine_with(&[]);
-        machine.bus.memory.write(0x0300, 0x99);
+        machine.bus.memory.write(Bank::Main, 0x0300, 0x99);
         machine.cpu.pc = 0x1234;
         machine.reset();
         assert_eq!(machine.cpu.pc, 0xD000);
-        assert_eq!(machine.bus.memory.read(0x0300), 0x99);
+        assert_eq!(machine.bus.memory.read(Bank::Main, 0x0300), 0x99);
         assert_eq!(machine.cycles(), 14);
     }
 
@@ -249,7 +250,7 @@ mod tests {
             .run_frame(&mut input, &mut video, &mut audio)
             .unwrap();
 
-        assert_eq!(machine.bus.memory.read(0x0400), 0xC1);
+        assert_eq!(machine.bus.memory.read(Bank::Main, 0x0400), 0xC1);
         assert_eq!(video.frames, 1);
         // One frame at 44.1 kHz is a little under 736 samples.
         assert!((735..=737).contains(&audio.samples));

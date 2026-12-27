@@ -152,6 +152,7 @@ impl fmt::Display for RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustapple_core::banking::Bank;
     use rustapple_core::disk::{DiskFormat, DiskImage};
     use rustapple_core::host::InputState;
     use rustapple_core::rom::MAIN_ROM_SIZE;
@@ -252,7 +253,7 @@ mod tests {
     #[test]
     fn restart_keeps_disks() {
         let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
-        emulator.machine.bus.memory.write(0x0300, 1);
+        emulator.machine.bus.memory.write(Bank::Main, 0x0300, 1);
         let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
         emulator.machine.bus.disk.drive_mut(0).insert(disk);
         emulator.toggle_pause();
@@ -260,7 +261,7 @@ mod tests {
         emulator.restart();
 
         assert_eq!(emulator.state(), RunState::Running);
-        assert_eq!(emulator.machine.bus.memory.read(0x0300), 0);
+        assert_eq!(emulator.machine.bus.memory.read(Bank::Main, 0x0300), 0);
         assert!(emulator.machine.bus.disk.drive_mut(0).disk().is_some());
     }
 

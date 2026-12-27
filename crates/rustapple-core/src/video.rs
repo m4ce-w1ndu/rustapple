@@ -1,5 +1,6 @@
 //! The framebuffer and the code that draws into it.
 
+use crate::banking::Bank;
 use crate::display::DisplaySwitches;
 use crate::font::{CELL_HEIGHT, CELL_WIDTH, glyph_row};
 use crate::memory::Memory;
@@ -134,7 +135,7 @@ pub(crate) fn text_row_address(page2: bool, row: usize) -> u16 {
 fn draw_text_row(frame: &mut FrameBuffer, memory: &Memory, page2: bool, row: usize, flash: bool) {
     let address = text_row_address(page2, row);
     for column in 0..COLUMNS {
-        let code = memory.read(address + column as u16);
+        let code = memory.read(Bank::Main, address + column as u16);
         let inverse = match code {
             0x00..=0x3F => true,
             0x40..=0x7F => flash,
@@ -166,7 +167,7 @@ fn draw_wide_pixel(frame: &mut FrameBuffer, x: usize, y: usize, colour: usize) {
 fn draw_lores_row(frame: &mut FrameBuffer, memory: &Memory, page2: bool, row: usize) {
     let address = text_row_address(page2, row);
     for column in 0..COLUMNS {
-        let blocks = memory.read(address + column as u16);
+        let blocks = memory.read(Bank::Main, address + column as u16);
         for line in 0..CELL_HEIGHT {
             let colour = if line < CELL_HEIGHT / 2 {
                 blocks & 0x0F
@@ -205,7 +206,7 @@ fn draw_hires_line(frame: &mut FrameBuffer, memory: &Memory, page2: bool, y: usi
     let address = hires_line_address(page2, y);
     let mut bytes = [0; COLUMNS];
     for (byte, address) in bytes.iter_mut().zip(address..) {
-        *byte = memory.read(address);
+        *byte = memory.read(Bank::Main, address);
     }
     // Pixels go from the low bit up, the opposite of text. Positions outside
     // the line count as dark, and -1 wraps to a value that is also outside.
@@ -276,9 +277,9 @@ mod tests {
     fn text_attributes() {
         let mut memory = empty_memory();
         // A normal, an inverse and a flashing space.
-        memory.write(0x0400, 0xA0);
-        memory.write(0x0401, 0x20);
-        memory.write(0x0402, 0x60);
+        memory.write(Bank::Main, 0x0400, 0xA0);
+        memory.write(Bank::Main, 0x0401, 0x20);
+        memory.write(Bank::Main, 0x0402, 0x60);
         let mut frame = FrameBuffer::new();
         for (number, flashing) in [(0, BLACK), (FLASH_FRAMES, WHITE)] {
             draw_screen(&mut frame, &memory, DisplaySwitches::default(), number);
@@ -293,8 +294,8 @@ mod tests {
     #[test]
     fn lores_with_mixed_text() {
         let mut memory = empty_memory();
-        memory.write(0x0400, 0x9D);
-        memory.write(text_row_address(false, 20), 0x20);
+        memory.write(Bank::Main, 0x0400, 0x9D);
+        memory.write(Bank::Main, text_row_address(false, 20), 0x20);
         let switches = DisplaySwitches {
             text: false,
             mixed: true,
@@ -310,8 +311,8 @@ mod tests {
     /// Draws a hi-res screen whose first two bytes are given (REQ-MAINT-002).
     fn hires_frame(first: u8, second: u8) -> FrameBuffer {
         let mut memory = empty_memory();
-        memory.write(0x2000, first);
-        memory.write(0x2001, second);
+        memory.write(Bank::Main, 0x2000, first);
+        memory.write(Bank::Main, 0x2001, second);
         let switches = DisplaySwitches {
             text: false,
             hires: true,
