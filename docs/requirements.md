@@ -92,6 +92,24 @@ Reading an address that no device answers shall return the byte that the video c
 
 Status: implemented.
 
+### REQ-CORE-015: Memory size
+
+The size of the memory shall be chosen when a machine is created. The Apple II and II Plus shall offer 48K, and 64K with a language card. The Apple IIe shall offer 64K, 128K with an auxiliary card, and larger sizes with an expanded auxiliary card whose banks are selected at `$C073`.
+
+Status: planned.
+
+### REQ-CORE-016: Expansion slots
+
+The cards in slots 1 to 7 shall be chosen when a machine is created. Slots without a card shall behave like empty slots. A Disk II controller and a hard disk controller shall be available, and further cards shall be possible without changing the bus.
+
+Status: planned.
+
+### REQ-CORE-017: Built-in BASIC
+
+The core shall include a system ROM written for this project, so that the machine is useful without an Apple ROM. It shall start an integer BASIC with line editing, variables, loops, subroutines, lo-res graphics and access to memory and machine code. The usual entry points for printing, reading keys and clearing the screen shall sit at the addresses that Apple's ROMs use, so that small machine code programs run on either.
+
+Status: planned.
+
 ## Video
 
 ### REQ-VIDEO-001: Framebuffer
@@ -124,6 +142,12 @@ The core shall be able to draw for a colour monitor and for white, green and amb
 
 Status: implemented.
 
+### REQ-VIDEO-006: Start screen
+
+The built-in ROM shall show the RustApple II logo in hi-res graphics when the machine is switched on, and a smaller logo made of text blocks above the first BASIC prompt.
+
+Status: planned.
+
 ## Disk
 
 ### REQ-DISK-001: Disk images
@@ -147,6 +171,12 @@ Status: partial. Disks can be read and started from. Writing is missing, so ever
 ### REQ-DISK-004: Saving changes
 
 Data written by the emulated machine shall be available to the host for saving. The host's file shall not change unless the user has allowed it.
+
+Status: planned.
+
+### REQ-DISK-005: Hard disk
+
+The core shall offer a hard disk controller with two volumes of up to 32 MB, which programs reach through the ProDOS block interface. The controller's firmware shall be written for this project, and the machine shall be able to start from the first volume. Volumes are write protected until REQ-DISK-004 is met.
 
 Status: planned.
 
@@ -223,6 +253,80 @@ Status: implemented.
 The program shall have an original logo, used as the window icon and inside the window. An information panel shall show the logo, the version and the licenses, including the attribution that Slint's license asks for.
 
 Status: implemented. On Wayland the icon appears once the desktop file is installed.
+
+### REQ-UI-013: Launcher
+
+The program shall open with a launcher. There the user chooses what to start from, which is the built-in BASIC, a floppy disk, a hard disk or a ROM file, and sets up the machine: its ROM, memory size, cards and disks. The launcher shall say in plain words why a selection cannot be started. The user shall be able to return to it from the emulator.
+
+Status: planned.
+
+### REQ-UI-014: Profiles
+
+The user shall be able to save the launcher's settings under a name, load them again and delete them. Profiles are kept as readable text files among the user's settings.
+
+Status: planned.
+
+### REQ-UI-015: Menu and command bar
+
+The emulator view shall have a menu bar that gives access to every action, with keyboard shortcuts, and a command bar for the most frequent ones.
+
+Status: planned.
+
+### REQ-UI-016: Debugger panel
+
+A panel that can be shown or hidden shall offer the functions of REQ-DEBUG-004: run, pause, stepping, breakpoints and a view of the registers and flags.
+
+Status: planned.
+
+### REQ-UI-017: Memory explorer
+
+A panel shall show memory as hexadecimal numbers and text, with a field to jump to an address, a list of the well-known regions, and a highlight on bytes that have just changed.
+
+Status: planned.
+
+### REQ-UI-018: Assembly workspace
+
+A panel shall help the user to learn 6502 assembly. It shall show the program around the program counter, offer short explained examples, and assemble the user's own code into the running machine. The user shall be able to go back to the state before the experiment.
+
+Status: planned.
+
+### REQ-UI-019: Platform design languages
+
+Each platform shall have the look its users expect: Fluent on desktop systems, Material 3 Expressive on Android and Liquid Glass on iOS. The meaning of the interface, which is its state and its actions, shall be defined once and shared by all of them.
+
+Status: planned.
+
+## Debugging
+
+### REQ-DEBUG-001: Instruction set
+
+The core shall describe every instruction of the 6502 and 65C02 as data: its name, addressing mode, length and a short explanation. Tools use this description, and tests check it against the processor.
+
+Status: planned.
+
+### REQ-DEBUG-002: Disassembler
+
+The core shall turn bytes in memory into assembly text without disturbing the machine.
+
+Status: planned.
+
+### REQ-DEBUG-003: Assembler
+
+The core shall translate assembly source with labels, expressions and data directives into bytes, and report errors with their line. The built-in ROM is assembled from source with it.
+
+Status: planned.
+
+### REQ-DEBUG-004: Stepping and breakpoints
+
+The core shall execute single instructions, step over subroutine calls and stop at breakpoints. Stepping shall not change the timing of the machine.
+
+Status: planned.
+
+### REQ-DEBUG-005: Memory inspection
+
+The core shall let a tool read any address as the processor would see it, without the side effects that a real access has, and say which region the address belongs to.
+
+Status: planned.
 
 ## Platforms
 
