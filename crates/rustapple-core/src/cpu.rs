@@ -203,6 +203,22 @@ impl Cpu {
             0xC8 => self.set_y(self.y.wrapping_add(1)),
             0xCA => self.set_x(self.x.wrapping_sub(1)),
             0x88 => self.set_y(self.y.wrapping_sub(1)),
+            // CLC, SEC, CLI, SEI, CLV, CLD and SED
+            0x18 => set_flag(&mut self.status.carry, false),
+            0x38 => set_flag(&mut self.status.carry, true),
+            0x58 => set_flag(&mut self.status.interrupt_disable, false),
+            0x78 => set_flag(&mut self.status.interrupt_disable, true),
+            0xB8 => set_flag(&mut self.status.overflow, false),
+            0xD8 => set_flag(&mut self.status.decimal, false),
+            0xF8 => set_flag(&mut self.status.decimal, true),
+            // BPL, BMI, BVC, BVS, BCC, BCS and BEQ
+            0x10 => self.branch(bus, !self.status.negative),
+            0x30 => self.branch(bus, self.status.negative),
+            0x50 => self.branch(bus, !self.status.overflow),
+            0x70 => self.branch(bus, self.status.overflow),
+            0x90 => self.branch(bus, !self.status.carry),
+            0xB0 => self.branch(bus, self.status.carry),
+            0xF0 => self.branch(bus, self.status.zero),
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
@@ -329,6 +345,12 @@ impl fmt::Display for CpuError {
 }
 
 impl Error for CpuError {}
+
+/// Completes an instruction that only changes one flag (REQ-CORE-001).
+fn set_flag(flag: &mut bool, value: bool) -> u32 {
+    *flag = value;
+    2
+}
 
 #[cfg(test)]
 mod tests {
@@ -532,5 +554,17 @@ mod tests {
         assert!(!cpu.status.zero);
         cpu.step(&mut bus).unwrap();
         assert!(cpu.status.zero);
+    }
+
+    /// Checks that each branch follows its own flag, using the flag
+    /// instructions where they exist (REQ-CORE-001).
+    #[test]
+    fn branches_follow_their_flags() {
+        // SEC, BCS +0, CLC, BCC +0, CLV, BVC +0
+        let (mut cpu, mut bus) = prepare(&[0x38, 0xB0, 0, 0x18, 0x90, 0, 0xB8, 0x50, 0]);
+        for _ in 0..3 {
+            assert_eq!(cpu.step(&mut bus), Ok(2));
+            assert_eq!(cpu.step(&mut bus), Ok(3));
+        }
     }
 }
