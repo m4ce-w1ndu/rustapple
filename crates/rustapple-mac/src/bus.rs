@@ -28,7 +28,7 @@ mod line_a {
 const SOUND_OFF: u8 = 0x80;
 
 /// Where the system software keeps what it knows about the pointer.
-mod low_memory {
+pub(crate) mod low_memory {
     /// The address of the picture, which is set together with the pointer.
     pub const SCREEN: usize = 0x824;
     /// The position before and after the speed of the mouse is applied.

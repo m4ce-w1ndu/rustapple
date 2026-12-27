@@ -167,6 +167,18 @@ impl Cpu {
         Ok(found.place)
     }
 
+    /// Returns the place of an address of the supervisor's data, without any
+    /// effect on the program (REQ-MAC-016).
+    pub fn place_of(&mut self, bus: &mut impl Bus, address: u32) -> Option<u32> {
+        const SPACE: u32 = 5;
+        if !self.paging.is_active() || self.paging.is_transparent(address, SPACE, true) {
+            return Some(address);
+        }
+        let found = self.look_up(bus, address, SPACE, true, 7, false);
+        let is_missing = found.status & (status::INVALID | status::BUS_ERROR) != 0;
+        (!is_missing).then_some(found.place)
+    }
+
     /// Follows the tables to an address (REQ-MAC-016).
     ///
     /// `levels` says how many of them to read at most. If `marks` is set, the

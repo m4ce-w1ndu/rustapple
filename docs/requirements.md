@@ -280,14 +280,6 @@ Hard disk images shall be readable and writable through the SCSI port, and the m
 
 Status: implemented. System 7.5.5 starts from an image of a whole disk.
 
-## User interface
-
-### REQ-UI-001: Slint window
-
-The user interface shall be built with Slint. The main window shall show the emulated display with a menu, a command bar and a status bar. The layout shall stay restrained, so that the display remains the centre of attention.
-
-Status: implemented.
-
 ### REQ-MAC-014: Images of file systems
 
 An image that holds only a file system, as other emulators use them, shall work as a hard disk. The emulator shall add the driver that such an image lacks, written for this project, without changing the layout of the file.
@@ -311,6 +303,32 @@ Status: implemented.
 The coprocessor 68882 shall be emulated with its registers, its number formats and its rounding.
 
 Status: partial. The basic operations are exact and agree with another implementation. Functions such as sine and logarithm, and decimal numbers, have 53 instead of 64 bits of precision.
+
+### REQ-MAC-018: Macintosh IIci
+
+The Macintosh IIci shall be emulated with its memory map, its 68030 and 68882, the controller that collects interrupts, and the built-in picture with 640 by 480 pixels and up to 256 colours.
+
+Status: partial. System 6 and 7.5.5 start from floppy and hard disks. Expansion cards, disks with 1.4 MB and the second serial port's devices are missing, and times are approximate.
+
+### REQ-MAC-019: Desktop bus
+
+The keyboard and the mouse of the later computers shall be connected with the bus that these use, including the change of addresses.
+
+Status: implemented.
+
+### REQ-MAC-020: Sound chip
+
+The sound chip of the later computers shall play its two queues and its four waves.
+
+Status: implemented, but compared with no real machine.
+
+## User interface
+
+### REQ-UI-001: Slint window
+
+The user interface shall be built with Slint. The main window shall show the emulated display with a menu, a command bar and a status bar. The layout shall stay restrained, so that the display remains the centre of attention.
+
+Status: implemented.
 
 ### REQ-UI-002: Sharp scaling
 
