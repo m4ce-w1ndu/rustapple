@@ -1,0 +1,229 @@
+# RustApple II software requirements
+
+This document says what RustApple II must do. Each requirement has a short, stable ID. Source code refers to these IDs in its doc comments, so a reader can go from a function to the reason it exists, and a search for an ID finds every piece of code that serves it.
+
+IDs are never reused or renumbered. If a requirement is dropped, its entry stays here and is marked as withdrawn. New requirements take the next free number in their group.
+
+Every entry ends with a status. *Implemented* means the behaviour exists and is tested or has been checked by hand. *Partial* means some of it works, and the entry says which part. *Planned* means that no working code exists yet.
+
+## Core emulation
+
+### REQ-CORE-001: Processor
+
+The core shall emulate the NMOS 6502 used by the Apple II and II Plus, and the 65C02 used by the enhanced Apple IIe. The variant is chosen when the machine is created. Where the two chips differ, the code shall make the difference explicit.
+
+Status: planned.
+
+### REQ-CORE-002: Cycle accounting
+
+Every instruction shall report how many clock cycles it took, including the extra cycles for taken branches and page crossings. Video, sound and disk timing all derive from this count.
+
+Status: planned.
+
+### REQ-CORE-003: Reset
+
+A reset shall load the program counter from the vector at `$FFFC`, disable maskable interrupts and leave RAM untouched, as pressing Reset does on the real machine.
+
+Status: planned.
+
+### REQ-CORE-004: Memory map
+
+The processor shall see RAM from `$0000` to `$BFFF`, input and output from `$C000` to `$CFFF`, and ROM from `$D000` to `$FFFF`. Writes to ROM shall have no effect.
+
+Status: planned.
+
+### REQ-CORE-005: System ROM
+
+The host shall supply the system ROM as bytes. The core shall reject an image of the wrong size with a clear error and shall never look for files itself.
+
+Status: planned.
+
+### REQ-CORE-006: Banked memory
+
+The core shall support the 16K language card and the auxiliary 64K of the Apple IIe, including the switches that select them.
+
+Status: planned.
+
+### REQ-CORE-007: Soft switches
+
+Reading or writing a soft switch address shall change the machine state as the hardware does. The display switches at `$C050` to `$C057` respond to reads as well as writes.
+
+Status: planned.
+
+### REQ-CORE-008: Frame loop
+
+The core shall run in steps of one NTSC video frame, which is 262 lines of 65 cycles, or 17,030 cycles. An instruction may run past the end of a frame, and the excess shall be taken from the next one so that the average speed stays exact. The core shall not read a clock or sleep. The same inputs shall always give the same result.
+
+Status: planned.
+
+### REQ-CORE-009: Keyboard
+
+A key press shall latch its ASCII code at `$C000` with bit 7 set. Any access to the `$C010` range shall clear bit 7 and leave the code in place.
+
+Status: planned.
+
+### REQ-CORE-010: Joystick
+
+The core shall accept three push buttons, read at `$C061` to `$C063`, and four paddle positions, timed through `$C070` and `$C064` to `$C067`.
+
+Status: planned.
+
+### REQ-CORE-011: Speaker
+
+Any access to the `$C030` range shall flip the speaker. The core shall turn those flips into audio samples at a rate chosen by the host, and shall limit how many samples it holds if the host stops collecting them.
+
+Status: planned.
+
+### REQ-CORE-012: Fault reporting
+
+If the processor meets an opcode the emulator does not support, the core shall stop at that instruction and return an error with the opcode and its address. It shall not panic or skip the instruction silently.
+
+Status: planned.
+
+## Video
+
+### REQ-VIDEO-001: Framebuffer
+
+The core shall produce frames of 560 by 192 pixels in RGBA order with 8 bits per channel. This width holds double hi-res and 80 column text without loss, and a 280 pixel mode simply doubles each pixel.
+
+Status: planned.
+
+### REQ-VIDEO-002: Test pattern
+
+The core shall be able to draw a test pattern that shows colour, sharpness and motion, so that a frontend can be checked without a ROM.
+
+Status: planned.
+
+### REQ-VIDEO-003: Apple II display modes
+
+The core shall draw 40 column text, lo-res, hi-res and mixed modes from display memory, followed by 80 column text and the double resolution modes of the Apple IIe.
+
+Status: planned.
+
+## Disk
+
+### REQ-DISK-001: Disk images
+
+The core shall accept 140K sector images in DOS order (`.dsk`, `.do`) and ProDOS order (`.po`), and nibble images (`.nib`). It shall check the size of an image before accepting it. The host reads the file and passes in the bytes.
+
+Status: planned.
+
+### REQ-DISK-002: Drives
+
+The machine shall have two drives. Each can hold one image, which can be inserted, replaced and ejected while the machine is running.
+
+Status: planned.
+
+### REQ-DISK-003: Disk II controller
+
+The core shall emulate the Disk II controller in slot 6, including the stepper motor, the drive motor and the data latch, so that software can boot from an image.
+
+Status: planned.
+
+### REQ-DISK-004: Saving changes
+
+Data written by the emulated machine shall be available to the host for saving. The host's file shall not change unless the user has allowed it.
+
+Status: planned.
+
+## User interface
+
+### REQ-UI-001: Slint window
+
+The user interface shall be built with Slint. The main window shall show the emulated display, a row of controls and a status line.
+
+Status: planned.
+
+### REQ-UI-002: Sharp scaling
+
+The display shall be scaled with nearest-neighbour filtering by whole multiples, and drawn at twice the height of the framebuffer so that the picture has the proportions of a real monitor.
+
+Status: planned.
+
+### REQ-UI-003: Run, pause and reset
+
+The user shall be able to run, pause and reset the machine from the main window.
+
+Status: planned.
+
+### REQ-UI-004: Loading a disk
+
+The user shall be able to pick a disk image with the system's file dialog and insert it into a drive.
+
+Status: planned.
+
+### REQ-UI-005: Status and errors
+
+The window shall say whether the machine is running, and shall show any fault in words that the user can act on.
+
+Status: planned.
+
+### REQ-UI-006: Host keyboard
+
+Host key presses shall be translated to the codes an Apple II Plus keyboard produces, including the Control key, Return, Escape and the left and right arrows.
+
+Status: planned.
+
+### REQ-UI-007: Speed
+
+The frontend shall run the machine at its original speed whatever the host's refresh rate. After a long stall it shall drop the missed time instead of rushing to catch up.
+
+Status: planned.
+
+### REQ-UI-008: Sound
+
+The frontend shall play the speaker samples on the host's default audio device.
+
+Status: planned.
+
+## Platforms
+
+### REQ-PLAT-001: Independent core
+
+The core crate shall not depend on a user interface toolkit, an operating system API, the file system, the network or a clock.
+
+Status: planned.
+
+### REQ-PLAT-002: Desktop systems
+
+The desktop frontend shall build and run on Linux, Windows and macOS from the same source.
+
+Status: planned.
+
+### REQ-PLAT-003: Mobile systems
+
+It shall be possible to add iOS and Android frontends without changing the core, and to share Slint components with the desktop frontend.
+
+Status: planned.
+
+### REQ-PLAT-004: Host interface
+
+Input, video and audio shall cross the boundary between core and frontend through small traits defined by the core, so that each frontend can supply its own implementation.
+
+Status: planned.
+
+## Maintainability
+
+### REQ-MAINT-001: Traceability
+
+Every function shall have a doc comment that explains it and names the requirements it serves.
+
+Status: planned.
+
+### REQ-MAINT-002: Tests
+
+Core behaviour shall be covered by unit tests that need no window, sound device, ROM or disk image.
+
+Status: planned.
+
+### REQ-MAINT-003: Safe Rust
+
+The project's own code shall not use `unsafe`. The build shall enforce this.
+
+Status: planned.
+
+### REQ-MAINT-004: No copyrighted software
+
+The repository shall not contain Apple ROMs or commercial disk images. Anything the tests need shall be written for this project.
+
+Status: planned.
