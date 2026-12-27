@@ -135,7 +135,7 @@ splash: lda #0
         ldy #>name
         jsr puts
         lda #22
-        ldx #8
+        ldx #5
         jsr moveto
         lda #<motto
         ldy #>motto

@@ -118,7 +118,7 @@ fn logo_is_shown_twice() {
     let rows = screen(&machine);
     assert_eq!(rows[4], "  ###    #    ###");
     assert_eq!(rows[5].trim_start_matches(['#', ' ']), "RUSTAPPLE II");
-    assert_eq!(rows[13], "46847 BYTES FREE. TYPE HELP FOR A LIST");
+    assert_eq!(rows[13], "46847 BYTES FREE.");
     assert_eq!(rows[16], "II>`");
 }
 

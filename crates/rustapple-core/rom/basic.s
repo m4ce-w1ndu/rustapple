@@ -1676,9 +1676,9 @@ msgprompt:
         .text "II>"
         .byte 0
 msgfree:
-        .text " BYTES FREE. TYPE HELP FOR A LIST"
+        .text " BYTES FREE."
         .byte $0D
-        .text "OF WORDS."
+        .text "TYPE HELP FOR A LIST OF WORDS."
         .byte $0D, $0D, 0
 msgoops:
         .text "OOPS: "
