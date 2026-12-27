@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Timer, TimerMode};
+use rfd::AsyncFileDialog;
+use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 use crate::audio::SilentAudio;
 use crate::display::FrameImage;
@@ -29,6 +30,11 @@ use ui::MainWindow;
 /// This is shorter than a frame so that frames start close to their proper
 /// time (REQ-UI-007).
 const TICK_INTERVAL: Duration = Duration::from_millis(5);
+
+/// The file name extensions offered when choosing a disk (REQ-DISK-001).
+///
+/// Some systems compare them exactly, so both common spellings are listed.
+const DISK_EXTENSIONS: [&str; 8] = ["dsk", "do", "po", "nib", "DSK", "DO", "PO", "NIB"];
 
 /// Everything the window's callbacks share.
 struct Session {
@@ -122,14 +128,6 @@ impl Session {
         self.show_state(window);
     }
 
-    /// Handles the Load Disk button (REQ-UI-004).
-    ///
-    /// This is a placeholder. It says so in the status line, so that the
-    /// button does not look broken.
-    fn load_disk(&mut self, window: &MainWindow) {
-        window.set_status("Loading disks is not available yet.".into());
-    }
-
     /// Passes a key press to the machine and says whether it was used
     /// (REQ-UI-006).
     ///
@@ -185,6 +183,29 @@ fn with_session(
     }
 }
 
+/// Shows a file dialog and loads the chosen file (REQ-UI-004, REQ-UI-010).
+///
+/// The dialog runs as a task on the event loop, so the machine keeps running
+/// behind it. If the user cancels, nothing changes.
+fn choose_file(
+    dialog: AsyncFileDialog,
+    window: Weak<MainWindow>,
+    session: Rc<RefCell<Session>>,
+    drive: usize,
+) {
+    let task = async move {
+        let Some(file) = dialog.pick_file().await else {
+            return;
+        };
+        if let Some(window) = window.upgrade() {
+            session.borrow_mut().load_file(&window, file.path(), drive);
+        }
+    };
+    // This fails only when no event loop exists, and then there is no window
+    // whose button could have been clicked.
+    slint::spawn_local(task).expect("the event loop should be running");
+}
+
 /// Opens the main window and returns when the user closes it (REQ-UI-001).
 ///
 /// Everything runs on the user interface thread, so the shared state needs a
@@ -204,7 +225,25 @@ pub fn run() -> Result<(), slint::PlatformError> {
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
     window.on_restart(with_session(&window, &session, Session::restart));
-    window.on_load_disk(with_session(&window, &session, Session::load_disk));
+    window.on_load_disk({
+        let window = window.as_weak();
+        let session = Rc::clone(&session);
+        move |drive| {
+            let dialog = AsyncFileDialog::new()
+                .set_title(format!("Insert a disk in drive {}", drive + 1))
+                .add_filter("Disk images", &DISK_EXTENSIONS);
+            let drive = usize::from(drive != 0);
+            choose_file(dialog, window.clone(), Rc::clone(&session), drive);
+        }
+    });
+    window.on_load_rom({
+        let window = window.as_weak();
+        let session = Rc::clone(&session);
+        move || {
+            let dialog = AsyncFileDialog::new().set_title("Load a system ROM or Disk II ROM");
+            choose_file(dialog, window.clone(), Rc::clone(&session), 0);
+        }
+    });
     window.on_key_pressed({
         let session = Rc::clone(&session);
         move |text, control, meta| session.borrow_mut().press_key(&text, control, meta)

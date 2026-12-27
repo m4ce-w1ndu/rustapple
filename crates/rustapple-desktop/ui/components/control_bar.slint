@@ -1,6 +1,7 @@
 import { Button, HorizontalBox } from "std-widgets.slint";
 
-// The machine controls (REQ-UI-003, REQ-UI-004, REQ-UI-009). The component only reports clicks. What
+// The machine controls (REQ-UI-003, REQ-UI-004, REQ-UI-009,
+// REQ-UI-010). The component only reports clicks. What
 // they do is decided by the window that contains it.
 export component ControlBar inherits HorizontalBox {
     in property <bool> running;
@@ -10,7 +11,9 @@ export component ControlBar inherits HorizontalBox {
     callback toggle-pause();
     callback reset();
     callback restart();
-    callback load-disk();
+    // The argument is 0 for drive 1 and 1 for drive 2.
+    callback load-disk(drive: int);
+    callback load-rom();
 
     alignment: start;
 
@@ -31,7 +34,17 @@ export component ControlBar inherits HorizontalBox {
     }
 
     Button {
-        text: "Load Disk...";
-        clicked => { root.load-disk(); }
+        text: "Disk 1...";
+        clicked => { root.load-disk(0); }
+    }
+
+    Button {
+        text: "Disk 2...";
+        clicked => { root.load-disk(1); }
+    }
+
+    Button {
+        text: "Load ROM...";
+        clicked => { root.load-rom(); }
     }
 }

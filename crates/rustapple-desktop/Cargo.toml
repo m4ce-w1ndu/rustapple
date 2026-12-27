@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+rfd = "0.18"
 rustapple-core = { path = "../rustapple-core" }
 
 # The default features also select Slint's Qt backend when Qt is installed. The
