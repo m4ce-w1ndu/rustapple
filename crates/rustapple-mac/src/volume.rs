@@ -75,7 +75,27 @@ pub fn front(volume_bytes: usize) -> Vec<u8> {
     let driver = DRIVER_BLOCK * BLOCK_BYTES;
     put(driver, DRIVER);
     put(driver + SIZE_PLACE, &blocks.to_be_bytes());
+
+    // Later ROMs check the driver with what its entry in the map says.
+    let sum = checksum(&front[driver..driver + DRIVER.len()]);
+    let mut describe = |place: usize, bytes: &[u8]| {
+        let start = 2 * BLOCK_BYTES + place;
+        front[start..start + bytes.len()].copy_from_slice(bytes);
+    };
+    describe(96, &(DRIVER.len() as u32).to_be_bytes());
+    describe(116, &u32::from(sum).to_be_bytes());
+    describe(120, b"68000");
     front
+}
+
+/// Adds up the bytes of a driver as the ROM does (REQ-MAC-014).
+///
+/// 0 would mean that there is no sum.
+fn checksum(driver: &[u8]) -> u16 {
+    let sum = driver.iter().fold(0u16, |sum, byte| {
+        sum.wrapping_add(u16::from(*byte)).rotate_left(1)
+    });
+    if sum == 0 { 0xFFFF } else { sum }
 }
 
 #[cfg(test)]
@@ -93,6 +113,10 @@ mod tests {
         assert_eq!(driver[SIZE_PLACE..SIZE_PLACE + 4], [0, 0, 0, 100]);
         // The driver starts with a jump over that number.
         assert_eq!(driver[..2], [0x60, 0x06]);
+        let entry = &front[2 * BLOCK_BYTES..];
+        let sum = checksum(&driver[..DRIVER.len()]);
+        assert_eq!(entry[118..120], sum.to_be_bytes());
+        assert_eq!(checksum(&[0x80, 0x01]), 0x0202);
         let entry = &front[3 * BLOCK_BYTES..];
         assert_eq!(
             (&entry[..2], &entry[8..12]),
