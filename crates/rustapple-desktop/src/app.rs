@@ -60,7 +60,7 @@ impl Session {
             ..MachineConfig::default()
         };
         Self {
-            emulator: Emulator::with_builtin_rom(config),
+            emulator: Emulator::with_builtin_rom(config, rustapple_core::rom::Model::AppleIIPlus),
             pacer: FramePacer::default(),
             meter: SpeedMeter::default(),
             keys: KeyQueue::default(),

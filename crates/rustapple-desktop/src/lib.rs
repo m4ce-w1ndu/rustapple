@@ -8,6 +8,7 @@ pub mod audio;
 pub mod display;
 pub mod emulator;
 pub mod keyboard;
+pub mod launch;
 pub mod media;
 pub mod meter;
 pub mod pacer;

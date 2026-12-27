@@ -69,10 +69,10 @@ impl Emulator {
 
     /// Creates a machine that runs the built-in ROM (REQ-CORE-017,
     /// REQ-MAINT-004).
-    pub fn with_builtin_rom(config: MachineConfig) -> Self {
+    pub fn with_builtin_rom(config: MachineConfig, model: Model) -> Self {
         Self {
             is_builtin: true,
-            ..Self::new(config, builtin_rom(Model::AppleIIPlus))
+            ..Self::new(config, builtin_rom(model))
         }
     }
 
@@ -424,7 +424,7 @@ mod tests {
     /// Checks that only a running machine produces frames (REQ-UI-003).
     #[test]
     fn pause_stops_frames() {
-        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default(), Model::AppleIIPlus);
         assert_eq!(frames_shown(&mut emulator), 1);
         emulator.toggle_pause();
         assert_eq!(frames_shown(&mut emulator), 0);
@@ -474,7 +474,7 @@ mod tests {
     /// (REQ-UI-009).
     #[test]
     fn restart_keeps_disks() {
-        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default(), Model::AppleIIPlus);
         emulator.machine.bus.memory.write(Bank::Main, 0x0300, 1);
         let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
         emulator.machine.bus.disk.drive_mut(0).insert(disk);
@@ -491,7 +491,7 @@ mod tests {
     /// machine again (REQ-UI-004, REQ-UI-010).
     #[test]
     fn media_goes_to_its_place() {
-        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default(), Model::AppleIIPlus);
         let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
         let message = emulator.load(Media::Disk(disk), 1);
         assert_eq!(message, "Disk inserted in drive 2.");
@@ -508,7 +508,7 @@ mod tests {
     /// Checks that ejecting empties only the chosen drive (REQ-UI-004).
     #[test]
     fn eject_empties_one_drive() {
-        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default(), Model::AppleIIPlus);
         for drive in 0..2 {
             let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
             emulator.load(Media::Disk(disk), drive);
@@ -522,7 +522,7 @@ mod tests {
     /// restart (REQ-UI-011).
     #[test]
     fn monitors_take_turns() {
-        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default(), Model::AppleIIPlus);
         let mut video = FrameCounter::default();
         assert_eq!(emulator.next_monitor(&mut video), Monitor::White);
         assert_eq!(video.0, 1);
@@ -536,7 +536,7 @@ mod tests {
     /// that ROM is refused (REQ-DEBUG-004, REQ-UI-018).
     #[test]
     fn experiments_can_be_undone() {
-        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default(), Model::AppleIIPlus);
         let mut video = FrameCounter::default();
         let load = |source| assemble(CpuVariant::Nmos6502, source).unwrap();
         emulator
@@ -561,7 +561,7 @@ mod tests {
     /// (REQ-DEBUG-004, REQ-UI-016).
     #[test]
     fn breakpoints_pause() {
-        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default());
+        let mut emulator = Emulator::with_builtin_rom(MachineConfig::default(), Model::AppleIIPlus);
         let address = emulator.machine().cpu.pc + 1;
         emulator.toggle_breakpoint(address);
         for _ in 0..2 {

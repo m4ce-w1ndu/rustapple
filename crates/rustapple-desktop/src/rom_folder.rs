@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 /// Names a different ROM folder, for example on removable media.
 const FOLDER_VARIABLE: &str = "RUSTAPPLE_ROM_DIR";
 
-/// The files to look for, in the order in which they are loaded.
-const FILE_NAMES: [&str; 2] = ["system.rom", "disk2.rom"];
+/// Name of the system ROM in the folder.
+pub const SYSTEM_ROM: &str = "system.rom";
+
+/// Name of the Disk II controller's ROM in the folder.
+pub const DISK_ROM: &str = "disk2.rom";
 
 /// Returns the folder where the user keeps ROM files (REQ-UI-010).
 ///
@@ -25,7 +28,7 @@ pub fn rom_folder() -> Option<PathBuf> {
 ///
 /// Missing files are not an error, because the program can start without them.
 pub fn find_roms(folder: &Path) -> Vec<PathBuf> {
-    FILE_NAMES
+    [SYSTEM_ROM, DISK_ROM]
         .iter()
         .map(|name| folder.join(name))
         .filter(|path| path.is_file())

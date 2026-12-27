@@ -1,0 +1,347 @@
+//! Turns a profile into a machine, or explains why that is not possible.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use rustapple_core::machine::MachineConfig;
+use rustapple_core::memory::MemorySize;
+use rustapple_core::rom::{Model, SystemRom};
+use rustapple_core::slots::{CardKind, StartFrom};
+
+use crate::emulator::Emulator;
+use crate::media::{Media, read_media};
+use crate::profile::{Profile, StartChoice};
+use crate::rom_folder::{DISK_ROM, SYSTEM_ROM};
+
+/// A machine that is ready to run, and the names of what is in its drives
+/// (REQ-UI-013).
+#[derive(Debug)]
+pub struct Launched {
+    /// The machine.
+    pub emulator: Emulator,
+    /// The names of the floppy disks, empty for an empty drive.
+    pub floppies: [String; 2],
+    /// The names of the hard disk volumes.
+    pub volumes: [String; 2],
+}
+
+/// A profile together with the folder where ROMs are looked for
+/// (REQ-UI-010, REQ-UI-013).
+#[derive(Debug, Clone, Copy)]
+pub struct Launch<'a> {
+    /// The settings.
+    pub profile: &'a Profile,
+    /// The ROM folder, if the system has one.
+    pub rom_folder: Option<&'a Path>,
+}
+
+impl Launch<'_> {
+    /// Returns the file with the system ROM, or nothing if the built-in one is
+    /// used (REQ-UI-010, REQ-UI-013).
+    ///
+    /// A file from the ROM folder is used when the profile names none.
+    pub fn system_rom(&self) -> Option<PathBuf> {
+        if self.profile.start == StartChoice::Basic {
+            return None;
+        }
+        self.chosen_or_found(&self.profile.system_rom, SYSTEM_ROM)
+    }
+
+    /// Returns the file with the Disk II ROM, if there is one (REQ-UI-010,
+    /// REQ-UI-013).
+    pub fn disk_rom(&self) -> Option<PathBuf> {
+        self.chosen_or_found(&self.profile.disk_rom, DISK_ROM)
+    }
+
+    /// Returns the chosen file, or else the one in the ROM folder if it exists
+    /// (REQ-UI-010).
+    fn chosen_or_found(&self, chosen: &Path, name: &str) -> Option<PathBuf> {
+        if !chosen.as_os_str().is_empty() {
+            return Some(chosen.to_owned());
+        }
+        let found = self.rom_folder?.join(name);
+        found.is_file().then_some(found)
+    }
+
+    /// Returns the model that would be started (REQ-CORE-005, REQ-UI-013).
+    ///
+    /// A ROM that is missing or unusable counts as a II Plus, so that the
+    /// launcher has something to show until another file is chosen.
+    pub fn model(&self) -> Model {
+        match self.system_rom() {
+            None if self.profile.start == StartChoice::Basic => self.profile.model.model(),
+            None => Model::AppleIIPlus,
+            Some(path) => match read_media(&path) {
+                Ok(Media::SystemRom(rom)) => rom.model(),
+                _ => Model::AppleIIPlus,
+            },
+        }
+    }
+
+    /// Returns the memory size that would be used (REQ-CORE-015, REQ-UI-013).
+    pub fn memory(&self) -> MemorySize {
+        self.profile.memory_size(self.model())
+    }
+
+    /// Explains what is missing, or returns nothing if the machine can be
+    /// started (REQ-UI-013).
+    ///
+    /// This looks only at the settings and at whether files exist, so it is
+    /// quick enough to run after every change.
+    pub fn problem(&self) -> Option<String> {
+        let profile = self.profile;
+        let slots = profile.slots();
+        let files = [&profile.disk_rom]
+            .into_iter()
+            .chain(&profile.floppies)
+            .chain(&profile.volumes)
+            .chain((profile.start != StartChoice::Basic).then_some(&profile.system_rom));
+        for path in files {
+            if !path.as_os_str().is_empty() && !path.is_file() {
+                return Some(format!("{} cannot be found.", file_name(path)));
+            }
+        }
+        let message = match profile.start {
+            StartChoice::Basic => return None,
+            _ if self.system_rom().is_none() => {
+                "Choose a system ROM. Disks and other software for the Apple II need Apple's own."
+            }
+            StartChoice::Rom => return None,
+            StartChoice::Floppy => {
+                if slots.slot_of(CardKind::DiskII).is_none() {
+                    "Put a Disk II controller in one of the slots."
+                } else if self.disk_rom().is_none() {
+                    "Choose the ROM of the Disk II controller, a file of 256 bytes."
+                } else if profile.floppies[0].as_os_str().is_empty() {
+                    "Choose a floppy disk for drive 1."
+                } else {
+                    return None;
+                }
+            }
+            StartChoice::HardDisk => {
+                if slots.slot_of(CardKind::HardDisk).is_none() {
+                    "Put a hard disk controller in one of the slots."
+                } else if profile.volumes[0].as_os_str().is_empty() {
+                    "Choose an image for hard disk 1."
+                } else {
+                    return None;
+                }
+            }
+        };
+        Some(message.to_owned())
+    }
+
+    /// Reads all files and creates the machine (REQ-UI-013).
+    ///
+    /// # Errors
+    ///
+    /// Returns an explanation if something is missing or a file cannot be used.
+    pub fn start(&self, sample_rate: u32) -> Result<Launched, String> {
+        if let Some(problem) = self.problem() {
+            return Err(problem);
+        }
+        let profile = self.profile;
+        let slots = profile.slots();
+        let start_from = match profile.start {
+            StartChoice::Basic | StartChoice::Rom => StartFrom::Prompt,
+            StartChoice::Floppy => slot_or_first(slots.slot_of(CardKind::DiskII)),
+            StartChoice::HardDisk => slot_or_first(slots.slot_of(CardKind::HardDisk)),
+        };
+        let config = |model| MachineConfig {
+            sample_rate,
+            memory: Some(profile.memory_size(model)),
+            slots,
+            start_from,
+        };
+        let mut emulator = match self.system_rom() {
+            None => {
+                let model = profile.model.model();
+                Emulator::with_builtin_rom(config(model), model)
+            }
+            Some(path) => {
+                let rom = self.read_system_rom(&path)?;
+                Emulator::new(config(rom.model()), rom)
+            }
+        };
+
+        // The machine starts only when all of these are in place, because each
+        // of them can restart it.
+        if let Some(path) = self.disk_rom() {
+            match read(&path)? {
+                rom @ Media::DiskRom(_) => emulator.load(rom, 0),
+                _ => return Err(format!("{} is not a Disk II ROM.", file_name(&path))),
+            };
+        }
+        let mut launched = Launched {
+            emulator,
+            floppies: Default::default(),
+            volumes: Default::default(),
+        };
+        for drive in 0..2 {
+            let path = &profile.floppies[drive];
+            if !path.as_os_str().is_empty() {
+                match read(path)? {
+                    disk @ Media::Disk(_) => launched.emulator.load(disk, drive),
+                    _ => return Err(format!("{} is not a floppy disk.", file_name(path))),
+                };
+                launched.floppies[drive] = file_name(path);
+            }
+            let path = &profile.volumes[drive];
+            if !path.as_os_str().is_empty() {
+                match read(path)? {
+                    volume @ Media::Volume(_) => launched.emulator.load(volume, drive),
+                    _ => return Err(format!("{} is not a hard disk image.", file_name(path))),
+                };
+                launched.volumes[drive] = file_name(path);
+            }
+        }
+        launched.emulator.restart();
+        Ok(launched)
+    }
+
+    /// Reads the system ROM (REQ-CORE-005, REQ-UI-013).
+    fn read_system_rom(&self, path: &Path) -> Result<SystemRom, String> {
+        match read(path)? {
+            Media::SystemRom(rom) => Ok(rom),
+            _ => Err(format!("{} is not a system ROM.", file_name(path))),
+        }
+    }
+}
+
+/// Builds a profile from files, such as those named on the command line
+/// (REQ-UI-010).
+///
+/// The first disk decides what to start from. Without one, the machine starts
+/// at the prompt of the ROM.
+///
+/// # Errors
+///
+/// Returns an explanation if a file cannot be used.
+pub fn profile_for_files(files: &[PathBuf]) -> Result<Profile, String> {
+    let mut profile = Profile {
+        name: "Files from the command line".to_owned(),
+        start: StartChoice::Rom,
+        ..Profile::default()
+    };
+    let (mut floppies, mut volumes) = (0, 0);
+    for path in files {
+        let (list, count, start) = match read(path)? {
+            Media::SystemRom(_) => {
+                profile.system_rom.clone_from(path);
+                continue;
+            }
+            Media::DiskRom(_) => {
+                profile.disk_rom.clone_from(path);
+                continue;
+            }
+            Media::Disk(_) => (&mut profile.floppies, &mut floppies, StartChoice::Floppy),
+            Media::Volume(_) => {
+                if profile.hard_disk_slot == 0 {
+                    profile.hard_disk_slot = 7;
+                }
+                (&mut profile.volumes, &mut volumes, StartChoice::HardDisk)
+            }
+        };
+        if let Some(place) = list.get_mut(*count) {
+            place.clone_from(path);
+            *count += 1;
+        }
+        if profile.start == StartChoice::Rom {
+            profile.start = start;
+        }
+    }
+    Ok(profile)
+}
+
+/// Returns the name of a file without its folder (REQ-UI-005).
+pub fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(OsStr::new(""))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Reads a file and puts its name in front of any error (REQ-UI-005).
+fn read(path: &Path) -> Result<Media, String> {
+    read_media(path).map_err(|error| format!("Cannot use {}: {error}.", file_name(path)))
+}
+
+/// Starts from a slot if a card has one (REQ-CORE-018).
+fn slot_or_first(slot: Option<usize>) -> StartFrom {
+    slot.map_or(StartFrom::FirstCard, StartFrom::Slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::ModelChoice;
+    use std::fs;
+
+    /// Checks that the built-in BASIC needs no files and takes the chosen
+    /// memory (REQ-UI-013).
+    #[test]
+    fn basic_starts_without_files() {
+        let profile = Profile {
+            model: ModelChoice::Iie,
+            memory: 576,
+            ..Profile::default()
+        };
+        let launch = Launch {
+            profile: &profile,
+            rom_folder: None,
+        };
+        let launched = launch.start(44_100).unwrap();
+        assert_eq!(launched.emulator.model(), Model::AppleIIe);
+        let memory = launched.emulator.machine().bus.memory.size();
+        assert_eq!(memory, MemorySize::K576);
+    }
+
+    /// Checks that each missing part is named in turn until the machine starts
+    /// (REQ-UI-013).
+    #[test]
+    fn missing_parts_are_named() {
+        let folder = std::env::temp_dir().join(format!("rustapple-launch-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let mut profile = Profile {
+            start: StartChoice::Floppy,
+            disk_slot: 0,
+            ..Profile::default()
+        };
+        let problem = |profile: &Profile| {
+            let launch = Launch {
+                profile,
+                rom_folder: Some(&folder),
+            };
+            launch.problem().unwrap_or_default()
+        };
+        assert!(problem(&profile).contains("system ROM"));
+        fs::write(folder.join(SYSTEM_ROM), vec![0xEA; 0x3000]).unwrap();
+        assert!(problem(&profile).contains("Disk II controller in"));
+        profile.disk_slot = 6;
+        assert!(problem(&profile).contains("256 bytes"));
+        fs::write(folder.join(DISK_ROM), [0; 256]).unwrap();
+        assert!(problem(&profile).contains("drive 1"));
+        profile.floppies[0] = folder.join("game.dsk");
+        assert_eq!(problem(&profile), "game.dsk cannot be found.");
+        fs::write(&profile.floppies[0], [0; 10]).unwrap();
+        assert_eq!(problem(&profile), "");
+
+        let launch = |profile: &Profile| {
+            Launch {
+                profile,
+                rom_folder: Some(&folder),
+            }
+            .start(44_100)
+        };
+        assert!(launch(&profile).unwrap_err().contains("143360 bytes"));
+        fs::write(&profile.floppies[0], vec![0; 143_360]).unwrap();
+        assert_eq!(launch(&profile).unwrap().floppies[0], "game.dsk");
+
+        // The same files on the command line give the same machine.
+        let files = [folder.join(SYSTEM_ROM), profile.floppies[0].clone()];
+        let from_files = profile_for_files(&files).unwrap();
+        assert_eq!(from_files.start, StartChoice::Floppy);
+        assert_eq!(from_files.floppies, profile.floppies);
+        fs::remove_dir_all(folder).unwrap();
+    }
+}
