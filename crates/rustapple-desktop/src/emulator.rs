@@ -7,6 +7,7 @@ use rustapple_core::cpu::CpuError;
 use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
 use rustapple_core::machine::{Machine, MachineConfig};
 use rustapple_core::rom::{Model, SystemRom};
+use rustapple_core::slots::CardKind;
 use rustapple_core::video::Monitor;
 
 use crate::media::Media;
@@ -122,13 +123,18 @@ impl Emulator {
         machine.bus.disk = std::mem::take(&mut self.machine.bus.disk);
         // The new machine has reset an empty card, so reset the real one too.
         machine.bus.disk.reset();
+        for index in 0..2 {
+            if let Some(volume) = self.machine.bus.hard_disk.eject(index) {
+                machine.bus.hard_disk.insert(index, volume);
+            }
+        }
         machine.monitor = self.machine.monitor;
         self.machine = machine;
         self.state = RunState::Running;
     }
 
-    /// Puts a disk in a drive or installs a ROM (REQ-DISK-002, REQ-UI-004,
-    /// REQ-UI-010).
+    /// Puts a disk in a drive or installs a ROM (REQ-DISK-002, REQ-DISK-005,
+    /// REQ-UI-004, REQ-UI-010).
     ///
     /// `drive` is 0 or 1 and matters only for disks. A new ROM takes effect
     /// when the machine starts, so it is restarted. Returns a sentence for the
@@ -138,6 +144,15 @@ impl Emulator {
             Media::Disk(disk) => {
                 self.machine.bus.disk.drive_mut(drive).insert(disk);
                 format!("Disk inserted in drive {}.", drive + 1)
+            }
+            Media::Volume(volume) => {
+                self.machine.bus.hard_disk.insert(drive, volume);
+                let slots = self.machine.bus.slots();
+                match slots.slot_of(CardKind::HardDisk) {
+                    Some(_) => format!("Hard disk {} connected.", drive + 1),
+                    None => "The machine has no hard disk controller. Add one in the launcher."
+                        .to_owned(),
+                }
             }
             Media::SystemRom(rom) => {
                 self.rom = rom;
