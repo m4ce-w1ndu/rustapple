@@ -1,0 +1,131 @@
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { ToolsState } from "../state/tools.slint";
+import { IconButton } from "icon_button.slint";
+import { Theme } from "theme.slint";
+
+// The memory explorer: bytes in hexadecimal and as characters, with changed
+// bytes highlighted (REQ-DEBUG-005, REQ-UI-017).
+export component MemoryPanel inherits VerticalLayout {
+    property <length> row-height: 20px;
+    property <length> byte-width: 25px;
+
+    spacing: 8px;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: 6px;
+
+        LineEdit {
+            placeholder-text: "Address";
+            width: 104px;
+            accepted(text) => {
+                if (ToolsState.go-to-address(text)) {
+                    self.text = "";
+                }
+            }
+        }
+
+        ComboBox {
+            model: ToolsState.regions;
+            current-index <=> ToolsState.region;
+            horizontal-stretch: 1;
+            selected => { ToolsState.go-to-region(self.current-index); }
+        }
+
+        IconButton {
+            icon: @image-url("../icons/up.svg");
+            description: "One page back";
+            clicked => { ToolsState.scroll-memory(-16); }
+        }
+
+        IconButton {
+            icon: @image-url("../icons/down.svg");
+            description: "One page on";
+            clicked => { ToolsState.scroll-memory(16); }
+        }
+    }
+
+    Text {
+        text: ToolsState.region-purpose;
+        color: Theme.text-muted;
+        font-size: Theme.small-text-size;
+        wrap: word-wrap;
+        height: 32px;
+    }
+
+    Rectangle {
+        height: ToolsState.memory-rows.length * root.row-height + 34px;
+        border-radius: Theme.card-radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.card;
+
+        TouchArea {
+            property <length> rest;
+
+            // Touchpads report small distances, so what does not fill a row is
+            // kept for the next event.
+            scroll-event(event) => {
+                self.rest -= event.delta-y;
+                if (abs(self.rest / 1px) >= 20) {
+                    ToolsState.scroll-memory(self.rest > 0 ? floor(self.rest / 20px) : ceil(self.rest / 20px));
+                    self.rest = 0;
+                }
+                accept
+            }
+        }
+
+        // The offset of each column.
+        for column in 8: Text {
+            x: 52px + column * root.byte-width;
+            y: 7px;
+            width: root.byte-width;
+            text: "+" + column;
+            color: Theme.text-faint;
+            font-family: Theme.mono;
+            font-size: 11px;
+            horizontal-alignment: center;
+        }
+
+        for row[index] in ToolsState.memory-rows: Text {
+            x: 10px;
+            y: 26px + index * root.row-height;
+            height: root.row-height;
+            text: row.address;
+            color: Theme.text-faint;
+            font-family: Theme.mono;
+            font-size: Theme.small-text-size;
+            vertical-alignment: center;
+        }
+
+        // One flat list, so that a changed byte redraws only itself.
+        for byte[index] in ToolsState.memory: Rectangle {
+            x: 52px + mod(index, 8) * root.byte-width;
+            y: 26px + floor(index / 8) * root.row-height;
+            width: root.byte-width;
+            height: root.row-height;
+            border-radius: Theme.radius;
+            background: byte.changed ? Theme.accent : transparent;
+            // Lights up at once and fades slowly.
+            animate background { duration: byte.changed ? 0ms : 400ms; }
+
+            Text {
+                text: byte.text;
+                color: byte.changed ? Theme.on-accent : byte.text == "00" ? Theme.text-faint : Theme.text;
+                font-family: Theme.mono;
+                font-size: Theme.small-text-size;
+            }
+        }
+
+        for row[index] in ToolsState.memory-rows: Text {
+            x: 266px;
+            y: 26px + index * root.row-height;
+            height: root.row-height;
+            text: row.characters;
+            color: Theme.text-muted;
+            font-family: Theme.mono;
+            font-size: Theme.small-text-size;
+            vertical-alignment: center;
+        }
+    }
+}

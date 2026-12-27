@@ -26,7 +26,7 @@ use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
 use crate::profile::{Profile, ProfileStore};
 use crate::rom_folder::rom_folder;
-use crate::tools::Tools;
+use crate::tools::{self, Tools};
 use crate::ui::{Drive, LauncherState, MachineState, MainWindow, ToolsState};
 
 /// How often to check whether a frame is due.
@@ -505,9 +505,32 @@ fn connect_launcher(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     });
 }
 
-/// Connects the developer tools (REQ-UI-016).
+/// Turns an action on an address into a callback that takes text (REQ-UI-016,
+/// REQ-UI-017).
+///
+/// The callback returns whether the text was an address.
+fn with_address(
+    window: &MainWindow,
+    session: &Rc<RefCell<Session>>,
+    action: impl Fn(&mut Session, u16) + 'static,
+) -> impl Fn(SharedString) -> bool + 'static {
+    let window = window.as_weak();
+    let session = Rc::clone(session);
+    move |text| {
+        let (Some(window), Some(address)) = (window.upgrade(), parse_address(&text)) else {
+            return false;
+        };
+        let mut session = session.borrow_mut();
+        action(&mut session, address);
+        session.show_tools(&window);
+        true
+    }
+}
+
+/// Connects the developer tools (REQ-UI-016, REQ-UI-017).
 fn connect_tools(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     let state = window.global::<ToolsState>();
+    tools::show_choices(&state);
     state.set_code_font(code_font().into());
     state.on_step_into(with_session(window, session, |session, window| {
         session.debug(window, Emulator::step_into);
@@ -518,19 +541,27 @@ fn connect_tools(window: &MainWindow, session: &Rc<RefCell<Session>>) {
     state.on_step_out(with_session(window, session, |session, window| {
         session.debug(window, |emulator, _| emulator.step_out());
     }));
-    state.on_toggle_breakpoint({
+    state.on_go_to_region(with_index(window, session, |session, window, index| {
+        session.tools.go_to_region(index);
+        session.show_tools(window);
+    }));
+    state.on_scroll_memory({
         let window = window.as_weak();
         let session = Rc::clone(session);
-        move |text| {
-            let (Some(window), Some(address)) = (window.upgrade(), parse_address(&text)) else {
-                return false;
-            };
-            let mut session = session.borrow_mut();
-            session.emulator.toggle_breakpoint(address);
-            session.show_tools(&window);
-            true
+        move |rows| {
+            if let Some(window) = window.upgrade() {
+                let mut session = session.borrow_mut();
+                session.tools.scroll(rows);
+                session.show_tools(&window);
+            }
         }
     });
+    state.on_go_to_address(with_address(window, session, |session, address| {
+        session.tools.go_to(address);
+    }));
+    state.on_toggle_breakpoint(with_address(window, session, |session, address| {
+        session.emulator.toggle_breakpoint(address);
+    }));
 }
 
 /// Shows a file dialog for one of the launcher's files (REQ-UI-013).

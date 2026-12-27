@@ -1,5 +1,5 @@
 // What a window needs to know about the developer tools (REQ-UI-016,
-// REQ-UI-019).
+// REQ-UI-017, REQ-UI-019).
 
 // A register of the processor.
 export struct RegisterView {
@@ -26,8 +26,22 @@ export struct CodeLine {
     breakpoint: bool,
 }
 
+// One byte of the memory explorer.
+export struct MemoryByte {
+    text: string,
+    // Whether it has changed a moment ago.
+    changed: bool,
+}
+
+// What stands beside the eight bytes of a row.
+export struct MemoryRow {
+    address: string,
+    characters: string,
+}
+
 export global ToolsState {
-    // The open panel: 0 for none, 1 for the debugger.
+    // The open panel: 0 for none, 1 for the debugger and 2 for the
+    // memory explorer.
     in-out property <int> panel;
 
     // An installed font in which all characters are equally wide.
@@ -42,10 +56,23 @@ export global ToolsState {
     in property <string> stack;
     in property <[string]> breakpoints;
 
+    // The visible part of memory, row by row with eight bytes each.
+    in property <[MemoryByte]> memory;
+    in property <[MemoryRow]> memory-rows;
+    // The well-known parts of memory, and the one that is shown.
+    in property <[string]> regions;
+    in-out property <int> region;
+    in property <string> region-purpose;
+
     callback step-into();
     callback step-over();
     callback step-out();
     // Sets or removes a breakpoint at an address in hexadecimal. Returns
     // whether the address could be read.
     callback toggle-breakpoint(address: string) -> bool;
+
+    // Shows an address in hexadecimal. Returns whether it could be read.
+    callback go-to-address(address: string) -> bool;
+    callback go-to-region(index: int);
+    callback scroll-memory(rows: int);
 }

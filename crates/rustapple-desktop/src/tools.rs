@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 
 use rustapple_core::cpu::Cpu;
 use rustapple_core::instructions::describe;
+use rustapple_core::regions::{REGIONS, region};
 use slint::{Model, ModelRc, VecModel};
 
 use crate::emulator::{Emulator, RunState};
-use crate::inspector::{CodeRow, CodeView, flags, stack};
-use crate::ui::{CodeLine, FlagView, RegisterView, ToolsState};
+use crate::inspector::{BYTES_PER_ROW, CodeRow, CodeView, MemoryView, flags, stack};
+use crate::launcher::strings;
+use crate::ui::{CodeLine, FlagView, MemoryByte, MemoryRow, RegisterView, ToolsState};
 
 /// Time between two updates while the machine runs.
 ///
@@ -27,6 +29,7 @@ const STACK_BYTES: usize = 14;
 #[derive(Default)]
 pub struct Tools {
     code: CodeView,
+    memory: MemoryView,
     /// The registers as shown last, and the machine's cycle count then.
     registers: Option<([u16; 6], u64)>,
     /// Which registers the last step has changed.
@@ -36,6 +39,8 @@ pub struct Tools {
     register_views: Rc<VecModel<RegisterView>>,
     flag_views: Rc<VecModel<FlagView>>,
     breakpoints: Rc<VecModel<slint::SharedString>>,
+    memory_bytes: Rc<VecModel<MemoryByte>>,
+    memory_rows: Rc<VecModel<MemoryRow>>,
 }
 
 impl Tools {
@@ -104,10 +109,62 @@ impl Tools {
                 .map(|address| slint::format!("{address:04X}")),
         );
 
+        self.show_memory(emulator, state);
         state.set_registers(ModelRc::from(self.register_views.clone()));
         state.set_flags(ModelRc::from(self.flag_views.clone()));
         state.set_code(ModelRc::from(self.code_lines.clone()));
         state.set_breakpoints(ModelRc::from(self.breakpoints.clone()));
+    }
+
+    /// Shows the row of memory with an address first (REQ-UI-017).
+    pub fn go_to(&mut self, address: u16) {
+        self.memory.go_to(address);
+    }
+
+    /// Shows the start of a region (REQ-UI-017).
+    pub fn go_to_region(&mut self, index: usize) {
+        if let Some(region) = REGIONS.get(index) {
+            self.memory.go_to(region.start);
+        }
+    }
+
+    /// Moves through memory by some rows (REQ-UI-017).
+    pub fn scroll(&mut self, rows: i32) {
+        self.memory.scroll(rows);
+    }
+
+    /// Brings the memory explorer up to date (REQ-DEBUG-005, REQ-UI-017).
+    fn show_memory(&mut self, emulator: &Emulator, state: &ToolsState<'_>) {
+        let top = self.memory.top();
+        let cells = self.memory.update(emulator.machine());
+        sync(
+            &self.memory_bytes,
+            cells.iter().map(|cell| MemoryByte {
+                text: slint::format!("{:02X}", cell.value),
+                changed: cell.is_changed(),
+            }),
+        );
+        let offsets = (0..=u16::MAX).step_by(BYTES_PER_ROW);
+        sync(
+            &self.memory_rows,
+            cells
+                .chunks(BYTES_PER_ROW)
+                .zip(offsets)
+                .map(|(row, offset)| MemoryRow {
+                    address: slint::format!("{:04X}", top.wrapping_add(offset)),
+                    characters: row
+                        .iter()
+                        .map(|cell| cell.character())
+                        .collect::<String>()
+                        .into(),
+                }),
+        );
+        let shown = region(top);
+        let index = REGIONS.iter().position(|region| region == shown);
+        state.set_region(index.map_or(-1, |index| index as i32));
+        state.set_region_purpose(shown.purpose.into());
+        state.set_memory(ModelRc::from(self.memory_bytes.clone()));
+        state.set_memory_rows(ModelRc::from(self.memory_rows.clone()));
     }
 
     /// Finds out which registers the last step has changed (REQ-UI-016).
@@ -127,6 +184,14 @@ impl Tools {
         }
         self.registers = Some((values, cycles));
     }
+}
+
+/// Fills in the lists that never change (REQ-UI-017).
+pub fn show_choices(state: &ToolsState<'_>) {
+    let regions = REGIONS
+        .iter()
+        .map(|region| format!("{:04X}  {}", region.start, region.name));
+    state.set_regions(strings(regions));
 }
 
 /// Place of the program counter among the registers.

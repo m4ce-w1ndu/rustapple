@@ -155,6 +155,15 @@ export component MainWindow inherits Window {
                 activated => { ToolsState.panel = ToolsState.panel == 1 ? 0 : 1; }
             }
 
+            MenuItem {
+                title: "Memory";
+                shortcut: @keys(F7);
+                checkable: true;
+                checked: ToolsState.panel == 2;
+                enabled: !LauncherState.visible;
+                activated => { ToolsState.panel = ToolsState.panel == 2 ? 0 : 2; }
+            }
+
             MenuSeparator { }
 
             MenuItem {

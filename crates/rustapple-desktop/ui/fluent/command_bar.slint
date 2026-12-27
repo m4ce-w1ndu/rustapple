@@ -92,6 +92,13 @@ export component CommandBar inherits Rectangle {
             checked: ToolsState.panel == 1;
             clicked => { ToolsState.panel = ToolsState.panel == 1 ? 0 : 1; }
         }
+
+        IconButton {
+            icon: @image-url("../icons/memory.svg");
+            description: "Memory (F7)";
+            checked: ToolsState.panel == 2;
+            clicked => { ToolsState.panel = ToolsState.panel == 2 ? 0 : 2; }
+        }
     }
 
     Rectangle {

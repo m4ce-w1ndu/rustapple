@@ -4,6 +4,7 @@ import { ToolsState } from "../state/tools.slint";
 import { Segments } from "controls.slint";
 import { DebuggerPanel } from "debugger_panel.slint";
 import { IconButton } from "icon_button.slint";
+import { MemoryPanel } from "memory_panel.slint";
 import { Theme } from "theme.slint";
 
 // The registers and flags, which every panel shows (REQ-UI-016).
@@ -103,7 +104,7 @@ export component ToolsDrawer inherits Rectangle {
                 spacing: 6px;
 
                 Segments {
-                    choices: ["Debugger"];
+                    choices: ["Debugger", "Memory"];
                     current: root.shown - 1;
                     selected(index) => { ToolsState.panel = index + 1; }
                 }
@@ -168,6 +169,7 @@ export component ToolsDrawer inherits Rectangle {
                 vertical-stretch: 1;
 
                 if root.shown == 1: DebuggerPanel { }
+                if root.shown == 2: MemoryPanel { }
             }
         }
 
