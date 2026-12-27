@@ -39,12 +39,13 @@ impl SystemBus {
     /// (REQ-CORE-007).
     ///
     /// Most soft switches on the II Plus decode only the address and ignore
-    /// the direction of the transfer.
-    fn touch(&mut self, address: u16) {
+    /// the direction of the transfer. The language card is the exception.
+    fn touch(&mut self, address: u16, is_write: bool) {
         match address {
             0xC010..=0xC01F => self.keyboard.clear_strobe(),
             0xC030..=0xC03F => self.speaker.toggle(),
             0xC050..=0xC057 => self.display.access(address),
+            0xC080..=0xC08F => self.memory.access_language_card(address, is_write),
             _ => {}
         }
     }
@@ -56,7 +57,7 @@ impl Bus for SystemBus {
     /// Switches that return no data read as zero for now. On the hardware they
     /// return the byte the video circuit is fetching.
     fn read(&mut self, address: u16) -> u8 {
-        self.touch(address);
+        self.touch(address, false);
         match address {
             0xC000..=0xC00F => self.keyboard.read(),
             // A pressed button sets bit 7. Address bit 3 is not decoded, so
@@ -72,7 +73,7 @@ impl Bus for SystemBus {
     /// Writes memory or triggers a device register (REQ-CORE-004,
     /// REQ-CORE-007).
     fn write(&mut self, address: u16, value: u8) {
-        self.touch(address);
+        self.touch(address, true);
         self.memory.write(address, value);
     }
 }
