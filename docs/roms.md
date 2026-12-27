@@ -4,7 +4,7 @@ An Apple II keeps its startup code and its BASIC in ROM. Apple holds the copyrig
 
 ## The files
 
-The system ROM decides which model is emulated. The program reads the model from the contents, so the name of the file does not matter when you open it yourself.
+The system ROM decides which model is emulated. The program tells the model from the size and contents, so the name of the file does not matter when you open it yourself.
 
 | Model | File size | BASIC in ROM | Processor |
 | --- | --- | --- | --- |

@@ -132,7 +132,7 @@ impl Emulator {
     ///
     /// `drive` is 0 or 1 and matters only for disks. A new ROM takes effect
     /// when the machine starts, so it is restarted. Returns a sentence for the
-    /// status line.
+    /// status bar.
     pub fn load(&mut self, media: Media, drive: usize) -> String {
         match media {
             Media::Disk(disk) => {

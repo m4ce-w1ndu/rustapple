@@ -35,7 +35,7 @@ pub enum MediaError {
 }
 
 impl fmt::Display for MediaError {
-    /// Explains the problem for the status line (REQ-UI-005).
+    /// Explains the problem for the status bar (REQ-UI-005).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unreadable(error) => write!(f, "it could not be read ({error})"),
