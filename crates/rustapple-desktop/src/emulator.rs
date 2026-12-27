@@ -1,0 +1,154 @@
+//! The machine together with its run state, independent of the window.
+
+use rustapple_core::cpu::CpuError;
+use rustapple_core::diagnostic::diagnostic_rom;
+use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
+use rustapple_core::machine::{Machine, MachineConfig};
+use rustapple_core::memory::RomSizeError;
+
+/// Whether the machine is running (REQ-UI-003, REQ-UI-005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunState {
+    /// Frames are being emulated.
+    Running,
+    /// The user has paused the machine.
+    Paused,
+    /// The processor met a fault and needs a reset.
+    Faulted(CpuError),
+}
+
+/// A machine that can be run, paused and reset (REQ-UI-003).
+#[derive(Debug)]
+pub struct Emulator {
+    machine: Machine,
+    state: RunState,
+}
+
+impl Emulator {
+    /// Creates a running machine with the given system ROM (REQ-CORE-005,
+    /// REQ-UI-003).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RomSizeError`] if the ROM image has the wrong size.
+    pub fn new(rom: &[u8]) -> Result<Self, RomSizeError> {
+        Ok(Self {
+            machine: Machine::new(MachineConfig::default(), rom)?,
+            state: RunState::Running,
+        })
+    }
+
+    /// Creates a machine that runs the built-in diagnostic ROM
+    /// (REQ-MAINT-004).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the built-in ROM has the wrong size, which the tests rule
+    /// out.
+    pub fn with_diagnostic_rom() -> Self {
+        Self::new(&diagnostic_rom()).expect("the built-in ROM should have the right size")
+    }
+
+    /// Returns the run state (REQ-UI-005).
+    pub fn state(&self) -> RunState {
+        self.state
+    }
+
+    /// Switches between running and paused (REQ-UI-003).
+    ///
+    /// A faulted machine stays as it is, because it cannot continue without a
+    /// reset.
+    pub fn toggle_pause(&mut self) {
+        self.state = match self.state {
+            RunState::Running => RunState::Paused,
+            RunState::Paused => RunState::Running,
+            faulted @ RunState::Faulted(_) => faulted,
+        };
+    }
+
+    /// Runs one frame if the machine is running (REQ-CORE-008, REQ-UI-003).
+    ///
+    /// A processor fault changes the state to [`RunState::Faulted`]
+    /// (REQ-CORE-012, REQ-UI-005).
+    pub fn run_frame(
+        &mut self,
+        input: &mut impl InputSource,
+        video: &mut impl VideoOutput,
+        audio: &mut impl AudioOutput,
+    ) {
+        if self.state != RunState::Running {
+            return;
+        }
+        if let Err(fault) = self.machine.run_frame(input, video, audio) {
+            self.state = RunState::Faulted(fault);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustapple_core::host::InputState;
+    use rustapple_core::memory::ROM_SIZE;
+    use rustapple_core::video::FrameBuffer;
+
+    /// A host that ignores everything except the number of frames shown.
+    #[derive(Default)]
+    struct FrameCounter(usize);
+
+    impl InputSource for FrameCounter {
+        /// Reports that nothing is pressed (REQ-MAINT-002).
+        fn poll(&mut self) -> InputState {
+            InputState::default()
+        }
+    }
+
+    impl VideoOutput for FrameCounter {
+        /// Counts the frame (REQ-MAINT-002).
+        fn present(&mut self, _frame: &FrameBuffer) {
+            self.0 += 1;
+        }
+    }
+
+    impl AudioOutput for FrameCounter {
+        /// Discards the samples (REQ-MAINT-002).
+        fn queue_samples(&mut self, _samples: &[f32]) {}
+    }
+
+    /// Runs one frame and returns how many pictures it produced
+    /// (REQ-MAINT-002).
+    fn frames_shown(emulator: &mut Emulator) -> usize {
+        let mut video = FrameCounter::default();
+        emulator.run_frame(
+            &mut FrameCounter::default(),
+            &mut video,
+            &mut FrameCounter::default(),
+        );
+        video.0
+    }
+
+    /// Checks that only a running machine produces frames (REQ-UI-003).
+    #[test]
+    fn pause_stops_frames() {
+        let mut emulator = Emulator::with_diagnostic_rom();
+        assert_eq!(frames_shown(&mut emulator), 1);
+        emulator.toggle_pause();
+        assert_eq!(frames_shown(&mut emulator), 0);
+        emulator.toggle_pause();
+        assert_eq!(frames_shown(&mut emulator), 1);
+    }
+
+    /// Checks that a fault is kept and cannot be resumed past
+    /// (REQ-CORE-012, REQ-UI-005).
+    #[test]
+    fn fault_is_remembered() {
+        // A ROM of zeros starts at $0000, where RAM holds the unsupported
+        // opcode $00.
+        let mut emulator = Emulator::new(&[0; ROM_SIZE]).unwrap();
+        assert_eq!(frames_shown(&mut emulator), 0);
+        let fault = emulator.state();
+        assert!(matches!(fault, RunState::Faulted(_)));
+        emulator.toggle_pause();
+        assert_eq!(emulator.state(), fault);
+    }
+}
