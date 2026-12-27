@@ -83,6 +83,17 @@ impl Emulator {
             self.state = RunState::Faulted(fault);
         }
     }
+
+    /// Resets the machine (REQ-CORE-003, REQ-UI-003).
+    ///
+    /// A faulted machine starts running again. A paused one stays paused, so
+    /// that its state after the reset can be looked at.
+    pub fn reset(&mut self) {
+        self.machine.reset();
+        if matches!(self.state, RunState::Faulted(_)) {
+            self.state = RunState::Running;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -150,5 +161,19 @@ mod tests {
         assert!(matches!(fault, RunState::Faulted(_)));
         emulator.toggle_pause();
         assert_eq!(emulator.state(), fault);
+    }
+
+    /// Checks that reset clears a fault but does not end a pause
+    /// (REQ-UI-003).
+    #[test]
+    fn reset_recovers_from_a_fault() {
+        let mut emulator = Emulator::new(&[0; ROM_SIZE]).unwrap();
+        frames_shown(&mut emulator);
+        emulator.reset();
+        assert_eq!(emulator.state(), RunState::Running);
+
+        emulator.toggle_pause();
+        emulator.reset();
+        assert_eq!(emulator.state(), RunState::Paused);
     }
 }
