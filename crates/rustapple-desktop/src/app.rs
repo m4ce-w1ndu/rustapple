@@ -51,7 +51,6 @@ impl Session {
     fn new(audio: Sound) -> Self {
         let config = MachineConfig {
             sample_rate: audio.sample_rate(),
-            ..MachineConfig::default()
         };
         Self {
             emulator: Emulator::with_diagnostic_rom(config),

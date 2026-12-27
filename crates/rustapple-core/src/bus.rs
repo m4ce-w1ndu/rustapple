@@ -5,6 +5,7 @@ use crate::disk::controller::DiskController;
 use crate::display::DisplaySwitches;
 use crate::input::KeyboardLatch;
 use crate::memory::Memory;
+use crate::rom::SystemRom;
 use crate::speaker::Speaker;
 
 /// Memory and every device the processor reaches by address
@@ -26,11 +27,11 @@ pub struct SystemBus {
 }
 
 impl SystemBus {
-    /// Creates a bus with empty memory and a speaker that uses `sample_rate`
-    /// (REQ-CORE-004, REQ-CORE-011).
-    pub fn new(sample_rate: u32) -> Self {
+    /// Creates a bus with the given ROM, empty RAM and a speaker that uses
+    /// `sample_rate` (REQ-CORE-004, REQ-CORE-005, REQ-CORE-011).
+    pub fn new(rom: SystemRom, sample_rate: u32) -> Self {
         Self {
-            memory: Memory::new(),
+            memory: Memory::new(rom),
             display: DisplaySwitches::default(),
             keyboard: KeyboardLatch::default(),
             buttons: [false; 3],
@@ -99,12 +100,19 @@ impl Bus for SystemBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rom::MAIN_ROM_SIZE;
+
+    /// Returns the bus of a II Plus with an empty ROM (REQ-MAINT-002).
+    fn bus() -> SystemBus {
+        let rom = SystemRom::from_image(&[0; MAIN_ROM_SIZE]).unwrap();
+        SystemBus::new(rom, 44_100)
+    }
 
     /// Checks that display switches react to reads and writes alike
     /// (REQ-CORE-007).
     #[test]
     fn reads_and_writes_both_move_switches() {
-        let mut bus = SystemBus::new(44_100);
+        let mut bus = bus();
         bus.read(0xC050);
         bus.write(0xC057, 0);
         assert!(!bus.display.text);
@@ -114,7 +122,7 @@ mod tests {
     /// Checks the keyboard protocol that programs use (REQ-CORE-009).
     #[test]
     fn program_reads_and_acknowledges_a_key() {
-        let mut bus = SystemBus::new(44_100);
+        let mut bus = bus();
         bus.keyboard.press(b'Z');
         assert_eq!(bus.read(0xC000), b'Z' | 0x80);
         bus.read(0xC010);
@@ -125,7 +133,7 @@ mod tests {
     /// (REQ-CORE-010).
     #[test]
     fn buttons_set_bit_seven() {
-        let mut bus = SystemBus::new(44_100);
+        let mut bus = bus();
         bus.buttons = [false, true, false];
         for (address, expected) in [(0xC061, 0), (0xC062, 0x80), (0xC063, 0), (0xC06A, 0x80)] {
             assert_eq!(bus.read(address), expected);
@@ -135,7 +143,7 @@ mod tests {
     /// Checks that the controller card answers in slot 6 (REQ-DISK-003).
     #[test]
     fn disk_controller_is_in_slot_six() {
-        let mut bus = SystemBus::new(44_100);
+        let mut bus = bus();
         bus.disk.load_boot_rom(&[0x5A; 256]).unwrap();
         assert_eq!(bus.read(0xC600), 0x5A);
         bus.read(0xC0E9);

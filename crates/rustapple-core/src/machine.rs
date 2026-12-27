@@ -3,25 +3,21 @@
 use crate::bus::SystemBus;
 use crate::cpu::{Cpu, CpuError, CpuVariant};
 use crate::host::{AudioOutput, InputSource, VideoOutput};
-use crate::memory::RomSizeError;
+use crate::rom::{Model, SystemRom};
 use crate::timing::CYCLES_PER_FRAME;
 use crate::video::{FrameBuffer, draw_screen};
 
 /// Settings chosen when a machine is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MachineConfig {
-    /// The processor model (REQ-CORE-001).
-    pub cpu: CpuVariant,
     /// Audio samples per second (REQ-CORE-011).
     pub sample_rate: u32,
 }
 
 impl Default for MachineConfig {
-    /// Describes an Apple II Plus with 44.1 kHz sound (REQ-CORE-001,
-    /// REQ-CORE-011).
+    /// Describes a machine with 44.1 kHz sound (REQ-CORE-011).
     fn default() -> Self {
         Self {
-            cpu: CpuVariant::Nmos6502,
             sample_rate: 44_100,
         }
     }
@@ -32,6 +28,7 @@ impl Default for MachineConfig {
 /// The parts are public so that tests and debugging tools can inspect them.
 #[derive(Debug, Clone)]
 pub struct Machine {
+    model: Model,
     /// The processor.
     pub cpu: Cpu,
     /// Memory and the devices reached by address.
@@ -49,14 +46,18 @@ impl Machine {
     /// Creates a machine with the given system ROM and resets it
     /// (REQ-CORE-003, REQ-CORE-005).
     ///
-    /// # Errors
-    ///
-    /// Returns [`RomSizeError`] if the ROM image has the wrong size.
-    pub fn new(config: MachineConfig, rom: &[u8]) -> Result<Self, RomSizeError> {
-        let mut bus = SystemBus::new(config.sample_rate);
-        bus.memory.load_rom(rom)?;
+    /// The ROM decides which model the machine is, and with it the processor
+    /// (REQ-CORE-001).
+    pub fn new(config: MachineConfig, rom: SystemRom) -> Self {
+        let model = rom.model();
+        let variant = match model {
+            Model::AppleIIeEnhanced => CpuVariant::Cmos65C02,
+            _ => CpuVariant::Nmos6502,
+        };
+        let bus = SystemBus::new(rom, config.sample_rate);
         let mut machine = Self {
-            cpu: Cpu::new(config.cpu),
+            model,
+            cpu: Cpu::new(variant),
             bus,
             cycles: 0,
             frame_end: 0,
@@ -64,7 +65,7 @@ impl Machine {
             frame_number: 0,
         };
         machine.reset();
-        Ok(machine)
+        machine
     }
 
     /// Resets the processor and keeps memory, switches and disks
@@ -79,6 +80,11 @@ impl Machine {
         // Start a new frame here, so that a frame cut short by a fault is not
         // made up for later.
         self.frame_end = self.cycles;
+    }
+
+    /// Returns the model that is being emulated (REQ-CORE-005).
+    pub fn model(&self) -> Model {
+        self.model
     }
 
     /// Returns the cycles executed since the machine was created
@@ -152,15 +158,18 @@ impl Machine {
 mod tests {
     use super::*;
     use crate::host::InputState;
-    use crate::memory::ROM_SIZE;
+    use crate::rom::MAIN_ROM_SIZE;
 
     /// Returns a machine whose ROM starts `program` at `$D000` on reset
     /// (REQ-MAINT-002, REQ-MAINT-004).
     fn machine_with(program: &[u8]) -> Machine {
-        let mut rom = vec![0; ROM_SIZE];
+        let mut rom = vec![0; MAIN_ROM_SIZE];
         rom[..program.len()].copy_from_slice(program);
         rom[0x2FFC..0x2FFE].copy_from_slice(&0xD000_u16.to_le_bytes());
-        Machine::new(MachineConfig::default(), &rom).unwrap()
+        Machine::new(
+            MachineConfig::default(),
+            SystemRom::from_image(&rom).unwrap(),
+        )
     }
 
     /// Checks that a reset restarts the ROM and preserves RAM

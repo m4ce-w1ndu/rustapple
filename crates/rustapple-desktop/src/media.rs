@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rustapple_core::disk::controller::BOOT_ROM_SIZE;
 use rustapple_core::disk::{DiskFormat, DiskImage, DiskSizeError};
-use rustapple_core::memory::ROM_SIZE;
+use rustapple_core::rom::SystemRom;
 
 /// The largest file worth reading. Everything supported is much smaller.
 const MAX_FILE_SIZE: u64 = 1024 * 1024;
@@ -17,8 +17,8 @@ const MAX_FILE_SIZE: u64 = 1024 * 1024;
 pub enum Media {
     /// A disk for one of the drives.
     Disk(DiskImage),
-    /// The system ROM of an Apple II or II Plus.
-    SystemRom(Vec<u8>),
+    /// The system ROM of any supported model.
+    SystemRom(SystemRom),
     /// The boot ROM of the Disk II controller.
     DiskRom(Vec<u8>),
 }
@@ -42,7 +42,7 @@ impl fmt::Display for MediaError {
             Self::BadDisk(error) => write!(f, "{error}"),
             Self::Unknown => write!(
                 f,
-                "it is not a disk image, a {ROM_SIZE} byte system ROM or a \
+                "it is not a disk image, a 12K or 16K system ROM or a \
                  {BOOT_ROM_SIZE} byte Disk II ROM"
             ),
         }
@@ -72,11 +72,12 @@ pub fn read_media(path: &Path) -> Result<Media, MediaError> {
             .map(Media::Disk)
             .map_err(MediaError::BadDisk);
     }
-    match data.len() {
-        ROM_SIZE => Ok(Media::SystemRom(data)),
-        BOOT_ROM_SIZE => Ok(Media::DiskRom(data)),
-        _ => Err(MediaError::Unknown),
+    if data.len() == BOOT_ROM_SIZE {
+        return Ok(Media::DiskRom(data));
     }
+    SystemRom::from_image(&data)
+        .map(Media::SystemRom)
+        .map_err(|_| MediaError::Unknown)
 }
 
 #[cfg(test)]

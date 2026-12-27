@@ -232,6 +232,12 @@ fn draw_hires_line(frame: &mut FrameBuffer, memory: &Memory, page2: bool, y: usi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rom::{MAIN_ROM_SIZE, SystemRom};
+
+    /// Returns memory with an empty ROM (REQ-MAINT-002).
+    fn empty_memory() -> Memory {
+        Memory::new(SystemRom::from_image(&[0; MAIN_ROM_SIZE]).unwrap())
+    }
 
     /// Checks the size of a frame and where a pixel is stored
     /// (REQ-VIDEO-001).
@@ -268,7 +274,7 @@ mod tests {
     /// Checks normal, inverse and flashing characters (REQ-VIDEO-003).
     #[test]
     fn text_attributes() {
-        let mut memory = Memory::new();
+        let mut memory = empty_memory();
         // A normal, an inverse and a flashing space.
         memory.write(0x0400, 0xA0);
         memory.write(0x0401, 0x20);
@@ -286,7 +292,7 @@ mod tests {
     /// (REQ-VIDEO-003).
     #[test]
     fn lores_with_mixed_text() {
-        let mut memory = Memory::new();
+        let mut memory = empty_memory();
         memory.write(0x0400, 0x9D);
         memory.write(text_row_address(false, 20), 0x20);
         let switches = DisplaySwitches {
@@ -303,7 +309,7 @@ mod tests {
 
     /// Draws a hi-res screen whose first two bytes are given (REQ-MAINT-002).
     fn hires_frame(first: u8, second: u8) -> FrameBuffer {
-        let mut memory = Memory::new();
+        let mut memory = empty_memory();
         memory.write(0x2000, first);
         memory.write(0x2001, second);
         let switches = DisplaySwitches {

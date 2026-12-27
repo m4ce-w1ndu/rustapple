@@ -4,7 +4,7 @@
 //! supplied an Apple ROM (REQ-MAINT-004), and shows a test picture
 //! (REQ-VIDEO-002).
 
-use crate::memory::ROM_SIZE;
+use crate::rom::{MAIN_ROM_SIZE, SystemRom};
 use crate::video::{COLUMNS, MIXED_TEXT_START, text_row_address};
 
 /// A program that copies a screen to text page one and shows it in mixed mode.
@@ -41,10 +41,14 @@ const SCREEN_OFFSET: usize = 0x0100;
 /// Offset of the reset vector, `$FFFC`, within the ROM.
 const RESET_VECTOR_OFFSET: usize = 0x2FFC;
 
-/// Builds the diagnostic ROM image (REQ-CORE-005, REQ-MAINT-004,
+/// Builds the diagnostic ROM (REQ-CORE-005, REQ-MAINT-004,
 /// REQ-VIDEO-002).
-pub fn diagnostic_rom() -> Vec<u8> {
-    let mut rom = vec![0; ROM_SIZE];
+///
+/// # Panics
+///
+/// Panics if the image has the wrong size, which the tests rule out.
+pub fn diagnostic_rom() -> SystemRom {
+    let mut rom = vec![0; MAIN_ROM_SIZE];
     rom[..PROGRAM.len()].copy_from_slice(&PROGRAM);
     rom[RESET_VECTOR_OFFSET..RESET_VECTOR_OFFSET + 2].copy_from_slice(&0xD000_u16.to_le_bytes());
 
@@ -75,7 +79,7 @@ pub fn diagnostic_rom() -> Vec<u8> {
             };
         }
     }
-    rom
+    SystemRom::from_image(&rom).expect("the image has the size of a system ROM")
 }
 
 #[cfg(test)]
@@ -88,7 +92,7 @@ mod tests {
     /// REQ-VIDEO-002).
     #[test]
     fn diagnostic_rom_shows_its_screen() {
-        let mut machine = Machine::new(MachineConfig::default(), &diagnostic_rom()).unwrap();
+        let mut machine = Machine::new(MachineConfig::default(), diagnostic_rom());
         for _ in 0..5_000 {
             machine.cpu.step(&mut machine.bus).unwrap();
         }

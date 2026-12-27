@@ -6,7 +6,7 @@ use rustapple_core::cpu::CpuError;
 use rustapple_core::diagnostic::diagnostic_rom;
 use rustapple_core::host::{AudioOutput, InputSource, VideoOutput};
 use rustapple_core::machine::{Machine, MachineConfig};
-use rustapple_core::memory::RomSizeError;
+use rustapple_core::rom::SystemRom;
 
 use crate::media::Media;
 
@@ -26,7 +26,7 @@ pub enum RunState {
 pub struct Emulator {
     machine: Machine,
     /// The system ROM, kept for when the machine is switched on again.
-    rom: Vec<u8>,
+    rom: SystemRom,
     config: MachineConfig,
     state: RunState,
 }
@@ -34,28 +34,19 @@ pub struct Emulator {
 impl Emulator {
     /// Creates a running machine with the given system ROM (REQ-CORE-005,
     /// REQ-UI-003).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RomSizeError`] if the ROM image has the wrong size.
-    pub fn new(config: MachineConfig, rom: &[u8]) -> Result<Self, RomSizeError> {
-        Ok(Self {
-            machine: Machine::new(config, rom)?,
-            rom: rom.to_vec(),
+    pub fn new(config: MachineConfig, rom: SystemRom) -> Self {
+        Self {
+            machine: Machine::new(config, rom.clone()),
+            rom,
             config,
             state: RunState::Running,
-        })
+        }
     }
 
     /// Creates a machine that runs the built-in diagnostic ROM
     /// (REQ-MAINT-004).
-    ///
-    /// # Panics
-    ///
-    /// Panics if the built-in ROM has the wrong size, which the tests rule
-    /// out.
     pub fn with_diagnostic_rom(config: MachineConfig) -> Self {
-        Self::new(config, &diagnostic_rom()).expect("the built-in ROM should have the right size")
+        Self::new(config, diagnostic_rom())
     }
 
     /// Returns the run state (REQ-UI-005).
@@ -109,8 +100,7 @@ impl Emulator {
     /// Memory is cleared. The disks and the disk controller's ROM stay in
     /// place, so the machine starts from drive 1 if there is a disk in it.
     pub fn restart(&mut self) {
-        let mut machine =
-            Machine::new(self.config, &self.rom).expect("the ROM was accepted when it was loaded");
+        let mut machine = Machine::new(self.config, self.rom.clone());
         machine.bus.disk = std::mem::take(&mut self.machine.bus.disk);
         // The new machine has reset an empty card, so reset the real one too.
         machine.bus.disk.reset();
@@ -164,12 +154,14 @@ mod tests {
     use super::*;
     use rustapple_core::disk::{DiskFormat, DiskImage};
     use rustapple_core::host::InputState;
-    use rustapple_core::memory::ROM_SIZE;
+    use rustapple_core::rom::MAIN_ROM_SIZE;
     use rustapple_core::video::FrameBuffer;
 
-    /// A ROM whose reset vector is `$D2D2`, where the unsupported opcode
-    /// `$D2` waits.
-    const FAULTY_ROM: [u8; ROM_SIZE] = [0xD2; ROM_SIZE];
+    /// Returns a ROM whose reset vector is `$D2D2`, where the unsupported
+    /// opcode `$D2` waits (REQ-MAINT-002).
+    fn faulty_rom() -> SystemRom {
+        SystemRom::from_image(&[0xD2; MAIN_ROM_SIZE]).unwrap()
+    }
 
     /// A host that ignores everything except the number of frames shown.
     #[derive(Default)]
@@ -221,7 +213,7 @@ mod tests {
     /// (REQ-CORE-012, REQ-UI-005).
     #[test]
     fn fault_is_remembered() {
-        let mut emulator = Emulator::new(MachineConfig::default(), &FAULTY_ROM).unwrap();
+        let mut emulator = Emulator::new(MachineConfig::default(), faulty_rom());
         assert_eq!(frames_shown(&mut emulator), 0);
         let fault = emulator.state();
         assert!(matches!(fault, RunState::Faulted(_)));
@@ -233,7 +225,7 @@ mod tests {
     /// (REQ-UI-003).
     #[test]
     fn reset_recovers_from_a_fault() {
-        let mut emulator = Emulator::new(MachineConfig::default(), &FAULTY_ROM).unwrap();
+        let mut emulator = Emulator::new(MachineConfig::default(), faulty_rom());
         frames_shown(&mut emulator);
         emulator.reset();
         assert_eq!(emulator.state(), RunState::Running);
@@ -247,7 +239,7 @@ mod tests {
     /// (REQ-UI-005).
     #[test]
     fn fault_text_is_helpful() {
-        let mut emulator = Emulator::new(MachineConfig::default(), &FAULTY_ROM).unwrap();
+        let mut emulator = Emulator::new(MachineConfig::default(), faulty_rom());
         frames_shown(&mut emulator);
         assert_eq!(
             emulator.state().to_string(),
@@ -284,7 +276,7 @@ mod tests {
 
         emulator.load(Media::DiskRom(vec![7; 256]), 0);
         assert_eq!(emulator.machine.bus.disk.read_boot_rom(0), 7);
-        emulator.load(Media::SystemRom(FAULTY_ROM.to_vec()), 0);
+        emulator.load(Media::SystemRom(faulty_rom()), 0);
         assert_eq!(emulator.machine.cpu.pc, 0xD2D2);
     }
 }
