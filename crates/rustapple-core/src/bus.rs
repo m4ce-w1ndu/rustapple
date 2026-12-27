@@ -66,6 +66,7 @@ impl SystemBus {
             0xC010..=0xC01F => self.keyboard.clear_strobe(),
             0xC030..=0xC03F => self.speaker.toggle(),
             0xC050..=0xC057 => self.display.access(address),
+            0xC05E | 0xC05F if self.is_iie => self.display.access_iie(address),
             0xC080..=0xC08F => self.memory.access_language_card(address, is_write),
             _ => {}
         }
@@ -130,6 +131,7 @@ impl Bus for SystemBus {
         self.touch(address, true);
         match address {
             0xC000..=0xC00B if self.is_iie => self.banks.access(address),
+            0xC00C..=0xC00F if self.is_iie => self.display.access_iie(address),
             0xC0E0..=0xC0EF => {
                 self.disk.access(address);
             }
