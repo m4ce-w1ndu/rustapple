@@ -1,0 +1,85 @@
+import { MachineState } from "../state/machine.slint";
+import { DriveSlot } from "drive_slot.slint";
+import { IconButton } from "icon_button.slint";
+import { Theme } from "theme.slint";
+
+// A thin line between groups of commands (REQ-UI-015).
+component Separator inherits Rectangle {
+    width: 9px;
+    horizontal-stretch: 0;
+
+    Rectangle {
+        width: 1px;
+        height: 20px;
+        background: Theme.border;
+    }
+}
+
+// The commands that are used most, above the display (REQ-UI-003, REQ-UI-004,
+// REQ-UI-015). Everything else is in the menu.
+export component CommandBar inherits Rectangle {
+    height: 48px;
+    vertical-stretch: 0;
+    background: Theme.layer;
+
+    HorizontalLayout {
+        padding: Theme.spacing;
+        spacing: 4px;
+
+        IconButton {
+            icon: MachineState.running ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+            text: MachineState.running ? "Pause" : "Run";
+            tip: self.text + " (F5)";
+            // Keeps the bar still when the text changes.
+            min-width: 82px;
+            enabled: !MachineState.faulted;
+            clicked => { MachineState.toggle-pause(); }
+        }
+
+        IconButton {
+            icon: @image-url("../icons/reset.svg");
+            text: "Reset";
+            tip: "Reset (F12)";
+            clicked => { MachineState.reset(); }
+        }
+
+        IconButton {
+            icon: @image-url("../icons/power.svg");
+            text: "Restart";
+            tip: "Switch off and on again (Shift+F12)";
+            clicked => { MachineState.restart(); }
+        }
+
+        Separator { }
+
+        for drive[index] in MachineState.drives: DriveSlot {
+            visible: drive.connected;
+            // An invisible element still takes up its place in a layout, so a
+            // drive that does not exist also gets no width.
+            max-width: drive.connected ? 190px : 0px;
+            min-width: drive.connected ? 96px : 0px;
+            drive: drive;
+            active: MachineState.active-drive == index;
+            insert => { MachineState.insert-disk(index); }
+            eject => { MachineState.eject-disk(index); }
+        }
+
+        // Pushes the rest to the right.
+        Rectangle { }
+
+        IconButton {
+            icon: MachineState.sound-on ? @image-url("../icons/sound-on.svg") : @image-url("../icons/sound-off.svg");
+            description: MachineState.sound-on ? "Turn the sound off" : "Turn the sound on";
+            enabled: MachineState.sound-available;
+            clicked => { MachineState.toggle-sound(); }
+        }
+
+        @children
+    }
+
+    Rectangle {
+        y: parent.height - self.height;
+        height: 1px;
+        background: Theme.border;
+    }
+}

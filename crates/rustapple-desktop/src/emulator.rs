@@ -228,16 +228,18 @@ impl Emulator {
         self.machine.cycles()
     }
 
-    /// Switches to the next type of monitor and returns it (REQ-UI-011).
-    pub fn next_monitor(&mut self, video: &mut impl VideoOutput) -> Monitor {
-        self.machine.monitor = match self.machine.monitor {
-            Monitor::Colour => Monitor::White,
-            Monitor::White => Monitor::Green,
-            Monitor::Green => Monitor::Amber,
-            Monitor::Amber => Monitor::Colour,
-        };
+    /// Shows the picture as another monitor would (REQ-UI-011, REQ-VIDEO-004).
+    ///
+    /// The current picture is sent again, so that the change is visible while
+    /// the machine is paused.
+    pub fn set_monitor(&mut self, monitor: Monitor, video: &mut impl VideoOutput) {
+        self.machine.monitor = monitor;
         self.machine.refresh(video);
-        self.machine.monitor
+    }
+
+    /// Disconnects a hard disk (REQ-DISK-005, REQ-UI-004).
+    pub fn disconnect(&mut self, unit: usize) {
+        self.machine.bus.hard_disk.eject(unit);
     }
 
     /// Returns the machine, for tools that only look at it (REQ-DEBUG-005).
@@ -524,12 +526,16 @@ mod tests {
     fn monitors_take_turns() {
         let mut emulator = Emulator::with_builtin_rom(MachineConfig::default(), Model::AppleIIPlus);
         let mut video = FrameCounter::default();
-        assert_eq!(emulator.next_monitor(&mut video), Monitor::White);
+        emulator.set_monitor(Monitor::White, &mut video);
+        assert_eq!(emulator.machine().monitor, Monitor::White);
         assert_eq!(video.0, 1);
         emulator.restart();
-        assert_eq!(emulator.next_monitor(&mut video), Monitor::Green);
-        assert_eq!(emulator.next_monitor(&mut video), Monitor::Amber);
-        assert_eq!(emulator.next_monitor(&mut video), Monitor::Colour);
+        emulator.set_monitor(Monitor::Green, &mut video);
+        assert_eq!(emulator.machine().monitor, Monitor::Green);
+        emulator.set_monitor(Monitor::Amber, &mut video);
+        assert_eq!(emulator.machine().monitor, Monitor::Amber);
+        emulator.set_monitor(Monitor::Colour, &mut video);
+        assert_eq!(emulator.machine().monitor, Monitor::Colour);
     }
 
     /// Checks that a program can be loaded, stepped through and undone, and

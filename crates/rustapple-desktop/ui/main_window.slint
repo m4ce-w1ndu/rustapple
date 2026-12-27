@@ -1,55 +1,18 @@
 import { AboutPanel } from "fluent/about_panel.slint";
+import { CommandBar } from "fluent/command_bar.slint";
 import { Display } from "fluent/display.slint";
-import { DriveSlot } from "fluent/drive_slot.slint";
-import { IconButton } from "fluent/icon_button.slint";
 import { StatusBar } from "fluent/status_bar.slint";
 import { Theme } from "fluent/theme.slint";
-import { Toolbar, ToolbarSeparator } from "fluent/toolbar.slint";
+import { MachineState } from "state/machine.slint";
+
+// Rust talks to these, and never to the shell itself (REQ-UI-019).
+export { MachineState }
 
 // The main window of the desktop frontend (REQ-UI-001).
 //
 // The window only arranges components. All decisions are made in Rust, which
-// sets the properties below and answers the callbacks.
+// reads and writes the state objects.
 export component MainWindow inherits Window {
-    // The picture made by the core (REQ-VIDEO-001).
-    in property <image> frame;
-
-    // The state of the machine (REQ-UI-003, REQ-UI-005).
-    in property <bool> running;
-    in property <bool> can-run: true;
-    in property <string> state;
-    in property <string> message;
-    in property <string> model;
-    in property <string> speed;
-
-    // The names of the inserted disks, empty if there is none, and the drive
-    // that is turning, or -1 (REQ-UI-004, REQ-UI-005).
-    in property <[string]> disks: ["", ""];
-    in property <int> active-drive: -1;
-
-    // Sound and picture settings (REQ-UI-008, REQ-UI-011).
-    in property <bool> sound-on: true;
-    in property <bool> sound-available: true;
-    in property <string> monitor: "Colour";
-
-    // Shown in the information panel (REQ-UI-012).
-    in property <string> version;
-
-    callback toggle-pause();
-    callback reset();
-    callback restart();
-    // Drives are numbered from 0.
-    callback load-disk(drive: int);
-    callback eject-disk(drive: int);
-    callback load-rom();
-    callback toggle-sound();
-    callback next-monitor();
-    // Called with the text of the key and the state of its modifiers. Returns
-    // whether the machine took the key (REQ-UI-006).
-    callback key-pressed(text: string, control: bool, meta: bool) -> bool;
-
-    // Whether the display uses whole-number scaling (REQ-UI-002).
-    property <bool> integer-scaling;
     property <bool> about-visible;
 
     title: "RustApple II";
@@ -57,12 +20,122 @@ export component MainWindow inherits Window {
     background: Theme.window;
     // At this size the picture is exactly twice as high as its smallest form,
     // and whole-number scaling reaches the same factor.
-    preferred-width: 1140px;
-    preferred-height: 868px;
+    preferred-width: 1160px;
+    preferred-height: 864px;
     min-width: 940px;
-    min-height: 510px;
+    min-height: 560px;
 
-    // The toolbar never takes the focus, so all typing goes to the machine.
+    MenuBar {
+        Menu {
+            title: "Machine";
+
+            MenuItem {
+                title: MachineState.running ? "Pause" : "Run";
+                shortcut: @keys(F5);
+                enabled: !MachineState.faulted;
+                activated => { MachineState.toggle-pause(); }
+            }
+
+            MenuItem {
+                title: "Reset";
+                shortcut: @keys(F12);
+                activated => { MachineState.reset(); }
+            }
+
+            MenuItem {
+                title: "Restart";
+                shortcut: @keys(Shift + F12);
+                activated => { MachineState.restart(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: "Quit";
+                role: MenuItemRole.quit;
+                activated => { root.quit(); }
+            }
+        }
+
+        Menu {
+            title: "Media";
+
+            for drive[index] in MachineState.drives: Menu {
+                title: drive.name;
+
+                MenuItem {
+                    title: "Insert a Disk...";
+                    activated => { MachineState.insert-disk(index); }
+                }
+
+                MenuItem {
+                    title: "Eject";
+                    enabled: drive.disk != "";
+                    activated => { MachineState.eject-disk(index); }
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: "Load a ROM...";
+                activated => { MachineState.load-rom(); }
+            }
+        }
+
+        Menu {
+            title: "View";
+
+            MenuItem {
+                title: "Whole-Number Scaling";
+                checkable: true;
+                checked: MachineState.integer-scaling;
+                activated => { MachineState.integer-scaling = !MachineState.integer-scaling; }
+            }
+
+            Menu {
+                title: "Monitor";
+
+                for name[index] in MachineState.monitors: MenuItem {
+                    title: name;
+                    checkable: true;
+                    checked: MachineState.monitor == index;
+                    activated => { MachineState.select-monitor(index); }
+                }
+            }
+
+            MenuItem {
+                title: "Sound";
+                checkable: true;
+                checked: MachineState.sound-on;
+                enabled: MachineState.sound-available;
+                activated => { MachineState.toggle-sound(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: "Dark Appearance";
+                checkable: true;
+                checked: Theme.dark;
+                activated => { Theme.toggle-dark(); }
+            }
+        }
+
+        Menu {
+            title: "Help";
+
+            MenuItem {
+                title: "About RustApple II";
+                role: MenuItemRole.about;
+                activated => { root.about-visible = true; }
+            }
+        }
+    }
+
+    callback quit();
+
+    // The bars never take the focus, so all typing goes to the machine.
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(event) => {
@@ -70,117 +143,26 @@ export component MainWindow inherits Window {
                 root.about-visible = false;
                 return accept;
             }
-            root.key-pressed(event.text, event.modifiers.control, event.modifiers.meta) ? accept : reject
+            MachineState.key-pressed(event.text, event.modifiers.control, event.modifiers.meta) ? accept : reject
         }
     }
 
     VerticalLayout {
-        Toolbar {
-            Image {
-                source: @image-url("../../../assets/logo.svg");
-                width: 30px;
-                height: 30px;
-                y: (parent.height - self.height) / 2;
-                accessible-role: image;
-                accessible-label: "RustApple II";
-            }
-
-            ToolbarSeparator { }
-
-            IconButton {
-                icon: root.running ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
-                text: root.running ? "Pause" : "Run";
-                // Keeps the toolbar still when the text changes.
-                min-width: 84px;
-                enabled: root.can-run;
-                clicked => { root.toggle-pause(); }
-            }
-
-            IconButton {
-                icon: @image-url("icons/reset.svg");
-                text: "Reset";
-                clicked => { root.reset(); }
-            }
-
-            IconButton {
-                icon: @image-url("icons/power.svg");
-                text: "Restart";
-                clicked => { root.restart(); }
-            }
-
-            ToolbarSeparator { }
-
-            for disk[drive] in root.disks: DriveSlot {
-                number: drive + 1;
-                disk: disk;
-                active: root.active-drive == drive;
-                insert => { root.load-disk(drive); }
-                eject => { root.eject-disk(drive); }
-            }
-
-            ToolbarSeparator { }
-
-            IconButton {
-                icon: @image-url("icons/chip.svg");
-                text: "ROM";
-                description: "Load a system ROM or Disk II ROM";
-                clicked => { root.load-rom(); }
-            }
-
-            // Pushes the view settings to the right.
-            Rectangle { }
-
-            IconButton {
-                icon: root.sound-on ? @image-url("icons/sound-on.svg") : @image-url("icons/sound-off.svg");
-                description: "Sound";
-                checked: root.sound-on;
-                enabled: root.sound-available;
-                clicked => { root.toggle-sound(); }
-            }
-
-            IconButton {
-                icon: @image-url("icons/monitor.svg");
-                text: root.monitor;
-                description: "Monitor type";
-                min-width: 94px;
-                clicked => { root.next-monitor(); }
-            }
-
-            IconButton {
-                icon: @image-url("icons/launcher.svg");
-                text: root.integer-scaling ? "Integer" : "4:3";
-                description: "Display scaling";
-                min-width: 94px;
-                clicked => { root.integer-scaling = !root.integer-scaling; }
-            }
-
-            IconButton {
-                icon: @image-url("icons/info.svg");
-                description: "About RustApple II";
-                clicked => { root.about-visible = true; }
-            }
-        }
+        CommandBar { }
 
         Display {
             vertical-stretch: 1;
-            frame: root.frame;
-            integer-scaling: root.integer-scaling;
+            frame: MachineState.frame;
+            integer-scaling: MachineState.integer-scaling;
         }
 
-        StatusBar {
-            running: root.running;
-            faulted: !root.can-run;
-            state: root.state;
-            message: root.message;
-            model: root.model;
-            speed: root.speed;
-        }
+        StatusBar { }
     }
 
     if root.about-visible: AboutPanel {
         width: 100%;
         height: 100%;
-        version: root.version;
+        version: MachineState.version;
         close => { root.about-visible = false; }
     }
 }

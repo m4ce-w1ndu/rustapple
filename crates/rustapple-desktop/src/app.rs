@@ -7,13 +7,16 @@ use std::time::{Duration, Instant};
 
 use rfd::AsyncFileDialog;
 use rustapple_core::machine::MachineConfig;
+use rustapple_core::rom::Model;
+use rustapple_core::slots::CardKind;
 use rustapple_core::video::Monitor;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
 use crate::audio::Sound;
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
 use crate::keyboard::{KeyQueue, translate};
+use crate::launch::file_name;
 use crate::media::{Media, read_media};
 use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
@@ -27,7 +30,7 @@ mod ui {
     slint::include_modules!();
 }
 
-use ui::MainWindow;
+use ui::{Drive, MachineState, MainWindow};
 
 /// How often to check whether a frame is due.
 ///
@@ -40,6 +43,20 @@ const TICK_INTERVAL: Duration = Duration::from_millis(5);
 /// Some systems compare them exactly, so both common spellings are listed.
 const DISK_EXTENSIONS: [&str; 8] = ["dsk", "do", "po", "nib", "DSK", "DO", "PO", "NIB"];
 
+/// The file name extensions offered when choosing a hard disk (REQ-DISK-005).
+const VOLUME_EXTENSIONS: [&str; 6] = ["hdv", "po", "2mg", "HDV", "PO", "2MG"];
+
+/// The monitors in the order of the menu (REQ-UI-011).
+const MONITORS: [(Monitor, &str); 4] = [
+    (Monitor::Colour, "Colour"),
+    (Monitor::White, "White"),
+    (Monitor::Green, "Green"),
+    (Monitor::Amber, "Amber"),
+];
+
+/// The number of floppy drives, which come first in the list of drives.
+const FLOPPY_DRIVES: usize = 2;
+
 /// Everything the window's callbacks share.
 struct Session {
     emulator: Emulator,
@@ -48,8 +65,9 @@ struct Session {
     keys: KeyQueue,
     display: FrameImage,
     audio: Sound,
-    /// The names of the inserted disks, empty for an empty drive.
-    disk_names: Rc<VecModel<SharedString>>,
+    /// The names of the inserted disks, empty for an empty drive. The floppy
+    /// drives come before the hard disks.
+    disk_names: [String; 4],
 }
 
 impl Session {
@@ -60,13 +78,13 @@ impl Session {
             ..MachineConfig::default()
         };
         Self {
-            emulator: Emulator::with_builtin_rom(config, rustapple_core::rom::Model::AppleIIPlus),
+            emulator: Emulator::with_builtin_rom(config, Model::AppleIIPlus),
             pacer: FramePacer::default(),
             meter: SpeedMeter::default(),
             keys: KeyQueue::default(),
             display: FrameImage::default(),
             audio,
-            disk_names: Rc::new(VecModel::from(vec![SharedString::new(); 2])),
+            disk_names: Default::default(),
         }
     }
 
@@ -80,12 +98,12 @@ impl Session {
                 .run_frame(&mut self.keys, &mut self.display, &mut self.audio);
         }
         if let Some(image) = self.display.take() {
-            window.set_frame(image);
+            window.global::<MachineState>().set_frame(image);
         }
         if state_before == RunState::Running {
             let speed = self.meter.update(now, self.emulator.cycles(), due);
             if let Some(speed) = speed {
-                window.set_speed(slint::format!(
+                window.global::<MachineState>().set_speed(slint::format!(
                     "{:.2} MHz  {:.0} FPS",
                     speed.megahertz,
                     speed.frames
@@ -93,7 +111,9 @@ impl Session {
             }
         }
         let active = self.emulator.active_drive();
-        window.set_active_drive(active.map_or(-1, |drive| drive as i32));
+        window
+            .global::<MachineState>()
+            .set_active_drive(active.map_or(-1, |drive| drive as i32));
         // A frame can end in a fault. Checking for a change keeps other
         // messages in the status bar until something happens.
         if self.emulator.state() != state_before {
@@ -117,37 +137,46 @@ impl Session {
         self.show_state(window);
     }
 
-    /// Loads a disk or ROM file and reports the outcome (REQ-UI-004,
-    /// REQ-UI-005, REQ-UI-010).
+    /// Loads a disk or ROM file and reports the outcome (REQ-DISK-005,
+    /// REQ-UI-004, REQ-UI-005, REQ-UI-010).
     ///
-    /// Returns whether the file was a disk that is now in the drive. Nothing
-    /// changes if the file cannot be used.
-    fn load_file(&mut self, window: &MainWindow, path: &Path, drive: usize) -> bool {
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        let name = name.to_string_lossy();
-        let (message, is_disk) = match read_media(path) {
+    /// `unit` is 0 or 1 for the first or second drive of the kind that the file
+    /// needs. Returns whether the file was a disk that is now in the drive.
+    /// Nothing changes if the file cannot be used.
+    fn load_file(&mut self, window: &MainWindow, path: &Path, unit: usize) -> bool {
+        let name = file_name(path);
+        let (message, drive) = match read_media(path) {
             Ok(media) => {
-                let is_disk = matches!(media, Media::Disk(_));
-                (self.emulator.load(media, drive), is_disk)
+                let drive = match media {
+                    Media::Disk(_) => Some(unit),
+                    Media::Volume(_) => Some(FLOPPY_DRIVES + unit),
+                    Media::SystemRom(_) | Media::DiskRom(_) => None,
+                };
+                (self.emulator.load(media, unit), drive)
             }
-            Err(error) => (format!("Cannot use {name}: {error}."), false),
+            Err(error) => (format!("Cannot use {name}: {error}."), None),
         };
         // Loading a ROM restarts the machine and with it the cycle count.
         self.meter.restart();
-        if is_disk {
-            self.disk_names.set_row_data(drive, name.as_ref().into());
+        if let Some(drive) = drive {
+            self.disk_names[drive] = name;
         }
         self.show_state(window);
-        window.set_message(message.into());
-        is_disk
+        window.global::<MachineState>().set_message(message.into());
+        drive.is_some()
     }
 
-    /// Handles the eject button of a drive (REQ-UI-004).
+    /// Handles the eject button of a drive (REQ-DISK-005, REQ-UI-004).
     fn eject_disk(&mut self, window: &MainWindow, drive: usize) {
-        self.emulator.eject(drive);
-        self.disk_names.set_row_data(drive, SharedString::new());
+        if let Some(unit) = drive.checked_sub(FLOPPY_DRIVES) {
+            self.emulator.disconnect(unit);
+        } else {
+            self.emulator.eject(drive);
+        }
+        self.disk_names[drive].clear();
         self.show_state(window);
-        window.set_message(slint::format!("Drive {} is empty.", drive + 1));
+        let message = slint::format!("{} is empty.", drive_name(drive));
+        window.global::<MachineState>().set_message(message);
     }
 
     /// Loads several files, such as those named on the command line
@@ -173,23 +202,23 @@ impl Session {
 
     /// Handles the sound button (REQ-UI-008).
     fn toggle_sound(&mut self, window: &MainWindow) {
-        let on = !window.get_sound_on();
+        let state = window.global::<MachineState>();
+        let on = !state.get_sound_on();
         self.audio.set_muted(!on);
-        window.set_sound_on(on);
+        state.set_sound_on(on);
     }
 
-    /// Handles the monitor button (REQ-UI-011).
-    fn next_monitor(&mut self, window: &MainWindow) {
-        let name = match self.emulator.next_monitor(&mut self.display) {
-            Monitor::Colour => "Colour",
-            Monitor::White => "White",
-            Monitor::Green => "Green",
-            Monitor::Amber => "Amber",
+    /// Handles the choice of a monitor (REQ-UI-011).
+    fn select_monitor(&mut self, window: &MainWindow, index: usize) {
+        let Some((monitor, _)) = MONITORS.get(index) else {
+            return;
         };
-        window.set_monitor(name.into());
+        self.emulator.set_monitor(*monitor, &mut self.display);
+        let state = window.global::<MachineState>();
+        state.set_monitor(index as i32);
         // A paused machine makes no frames, so show this one here.
         if let Some(image) = self.display.take() {
-            window.set_frame(image);
+            state.set_frame(image);
         }
     }
 
@@ -223,14 +252,40 @@ impl Session {
     /// (REQ-UI-003, REQ-UI-005).
     fn show_state(&self, window: &MainWindow) {
         let state = self.emulator.state();
-        window.set_running(state == RunState::Running);
-        window.set_can_run(!matches!(state, RunState::Faulted(_)));
-        window.set_state(slint::format!("{state}"));
-        window.set_message(state.explanation().into());
-        window.set_model(self.emulator.model_name().into());
+        let shown = window.global::<MachineState>();
+        shown.set_running(state == RunState::Running);
+        shown.set_faulted(matches!(state, RunState::Faulted(_)));
+        shown.set_state(slint::format!("{state}"));
+        shown.set_message(state.explanation().into());
+        shown.set_model(self.emulator.model_name().into());
+        let bus = &self.emulator.machine().bus;
+        shown.set_memory(slint::format!("{} KB", bus.memory.size().kilobytes()));
         if state != RunState::Running {
-            window.set_speed(SharedString::new());
+            shown.set_speed(SharedString::new());
         }
+        let drives = self.disk_names.iter().enumerate().map(|(index, disk)| {
+            let hard_disk = index >= FLOPPY_DRIVES;
+            let card = if hard_disk {
+                CardKind::HardDisk
+            } else {
+                CardKind::DiskII
+            };
+            Drive {
+                name: drive_name(index),
+                disk: disk.into(),
+                hard_disk,
+                connected: bus.slots().slot_of(card).is_some(),
+            }
+        });
+        shown.set_drives(ModelRc::new(VecModel::from_iter(drives)));
+    }
+}
+
+/// Returns the name of a drive, counted from 0 (REQ-UI-005).
+fn drive_name(drive: usize) -> SharedString {
+    match drive.checked_sub(FLOPPY_DRIVES) {
+        None => slint::format!("Drive {}", drive + 1),
+        Some(unit) => slint::format!("Hard disk {}", unit + 1),
     }
 }
 
@@ -253,6 +308,24 @@ fn with_session(
     }
 }
 
+/// Turns a session method with an index into a callback (REQ-UI-001).
+///
+/// Slint counts with signed numbers. A negative one never comes from a list, so
+/// it is ignored.
+fn with_index(
+    window: &MainWindow,
+    session: &Rc<RefCell<Session>>,
+    action: impl Fn(&mut Session, &MainWindow, usize) + 'static,
+) -> impl Fn(i32) + 'static {
+    let window = window.as_weak();
+    let session = Rc::clone(session);
+    move |index| {
+        if let (Some(window), Ok(index)) = (window.upgrade(), usize::try_from(index)) {
+            action(&mut session.borrow_mut(), &window, index);
+        }
+    }
+}
+
 /// Shows a file dialog and loads the chosen file (REQ-UI-004, REQ-UI-010).
 ///
 /// The dialog runs as a task on the event loop, so the machine keeps running
@@ -261,14 +334,14 @@ fn choose_file(
     dialog: AsyncFileDialog,
     window: Weak<MainWindow>,
     session: Rc<RefCell<Session>>,
-    drive: usize,
+    unit: usize,
 ) {
     let task = async move {
         let Some(file) = dialog.pick_file().await else {
             return;
         };
         if let Some(window) = window.upgrade() {
-            session.borrow_mut().load_file(&window, file.path(), drive);
+            session.borrow_mut().load_file(&window, file.path(), unit);
         }
     };
     // This fails only when no event loop exists, and then there is no window
@@ -291,7 +364,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // installed desktop file. Slint accepts it only once a window exists, and uses
     // it when the window is shown.
     slint::set_xdg_app_id("rustapple-ii")?;
-    window.set_version(env!("CARGO_PKG_VERSION").into());
+    let state = window.global::<MachineState>();
+    state.set_version(env!("CARGO_PKG_VERSION").into());
+    let monitors = MONITORS.map(|(_, name)| name.into());
+    state.set_monitors(ModelRc::new(VecModel::from(monitors.to_vec())));
     let (audio, sound_error) = match Sound::open() {
         Ok(audio) => (audio, None),
         Err(error) => (Sound::silent(), Some(error)),
@@ -300,9 +376,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     session.borrow().show_state(&window);
     if let Some(error) = sound_error {
-        window.set_sound_on(false);
-        window.set_sound_available(false);
-        window.set_message(slint::format!("No sound: {error}"));
+        state.set_sound_on(false);
+        state.set_sound_available(false);
+        state.set_message(slint::format!("No sound: {error}"));
     }
     // Files from the command line come last, so that they win over the folder.
     let folder_roms = rom_folder().map_or_else(Vec::new, |folder| find_roms(&folder));
@@ -310,34 +386,30 @@ pub fn run() -> Result<(), slint::PlatformError> {
     session
         .borrow_mut()
         .load_files(&window, folder_roms.into_iter().chain(arguments));
-    window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
-    window.on_reset(with_session(&window, &session, Session::reset));
-    window.on_restart(with_session(&window, &session, Session::restart));
-    window.on_toggle_sound(with_session(&window, &session, Session::toggle_sound));
-    window.on_next_monitor(with_session(&window, &session, Session::next_monitor));
-    window.set_disks(ModelRc::from(session.borrow().disk_names.clone()));
-    window.on_eject_disk({
+    state.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
+    state.on_reset(with_session(&window, &session, Session::reset));
+    state.on_restart(with_session(&window, &session, Session::restart));
+    state.on_toggle_sound(with_session(&window, &session, Session::toggle_sound));
+    state.on_select_monitor(with_index(&window, &session, Session::select_monitor));
+    state.on_eject_disk(with_index(&window, &session, Session::eject_disk));
+    state.on_insert_disk({
         let window = window.as_weak();
         let session = Rc::clone(&session);
         move |drive| {
-            if let Some(window) = window.upgrade() {
-                let drive = usize::from(drive != 0);
-                session.borrow_mut().eject_disk(&window, drive);
-            }
+            let drive = usize::try_from(drive).unwrap_or_default();
+            let dialog =
+                AsyncFileDialog::new().set_title(format!("Insert a disk in {}", drive_name(drive)));
+            let (dialog, unit) = match drive.checked_sub(FLOPPY_DRIVES) {
+                None => (dialog.add_filter("Disk images", &DISK_EXTENSIONS), drive),
+                Some(unit) => (
+                    dialog.add_filter("Hard disk images", &VOLUME_EXTENSIONS),
+                    unit,
+                ),
+            };
+            choose_file(dialog, window.clone(), Rc::clone(&session), unit);
         }
     });
-    window.on_load_disk({
-        let window = window.as_weak();
-        let session = Rc::clone(&session);
-        move |drive| {
-            let dialog = AsyncFileDialog::new()
-                .set_title(format!("Insert a disk in drive {}", drive + 1))
-                .add_filter("Disk images", &DISK_EXTENSIONS);
-            let drive = usize::from(drive != 0);
-            choose_file(dialog, window.clone(), Rc::clone(&session), drive);
-        }
-    });
-    window.on_load_rom({
+    state.on_load_rom({
         let window = window.as_weak();
         let session = Rc::clone(&session);
         move || {
@@ -345,9 +417,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
             choose_file(dialog, window.clone(), Rc::clone(&session), 0);
         }
     });
-    window.on_key_pressed({
+    state.on_key_pressed({
         let session = Rc::clone(&session);
         move |text, control, meta| session.borrow_mut().press_key(&text, control, meta)
+    });
+    window.on_quit(|| {
+        // This fails only when no event loop exists, and then nothing is left to
+        // end.
+        let _ = slint::quit_event_loop();
     });
 
     // The timer stops when it is dropped, so it has to outlive the event loop.

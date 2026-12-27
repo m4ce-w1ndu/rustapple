@@ -1,64 +1,67 @@
+import { Drive } from "../state/machine.slint";
 import { IconButton } from "icon_button.slint";
 import { Theme } from "theme.slint";
 
 // One disk drive, with its light, its disk and a button to eject it
-// (REQ-DISK-002, REQ-UI-004, REQ-UI-005).
+// (REQ-DISK-002, REQ-DISK-005, REQ-UI-004, REQ-UI-005).
 export component DriveSlot inherits Rectangle {
-    in property <int> number;
-    // The name of the inserted disk, or empty.
-    in property <string> disk;
+    in property <Drive> drive;
     in property <bool> active;
     callback insert();
     callback eject();
 
-    property <bool> loaded: root.disk != "";
+    property <bool> loaded: root.drive.disk != "";
 
     // Gives way first when the window is narrow. The disk's name is cut short.
-    min-width: 110px;
-    preferred-width: 178px;
-    max-width: 178px;
+    preferred-width: self.max-width;
     height: Theme.control-height;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.border;
     background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    clip: true;
     animate background { duration: Theme.quick; }
 
     accessible-role: button;
-    accessible-label: "Drive " + root.number + ", " + (root.loaded ? root.disk : "empty");
+    accessible-label: root.drive.name + ", " + (root.loaded ? root.drive.disk : "empty");
     accessible-action-default => { touch.clicked(); }
 
     touch := TouchArea {
         clicked => { root.insert(); }
+
+        Tooltip {
+            text: @markdown("\{root.drive.name}: \{root.loaded ? "change the disk" : "insert a disk"}");
+        }
     }
 
     HorizontalLayout {
-        padding-left: 10px;
-        spacing: 8px;
+        padding-left: 8px;
+        spacing: 7px;
 
-        // The light on the front of the drive.
+        // The drive, with a light that is on while the disk turns.
         Rectangle {
-            width: 8px;
+            width: 18px;
 
-            Rectangle {
+            Image {
+                source: root.drive.hard-disk ? @image-url("../icons/hard-disk.svg") : @image-url("../icons/disk.svg");
+                colorize: root.loaded ? Theme.text : Theme.text-faint;
+                width: 18px;
+                height: 18px;
+            }
+
+            if root.active: Rectangle {
+                x: 12px;
+                y: 18px;
                 width: 8px;
                 height: 8px;
                 border-radius: 4px;
-                background: root.active ? #ff4d3d : Theme.border;
+                background: #ff4d3d;
             }
         }
 
         Text {
-            text: root.number;
-            color: Theme.text-muted;
-            font-size: Theme.text-size;
-            vertical-alignment: center;
-            horizontal-stretch: 0;
-        }
-
-        Text {
-            text: root.loaded ? root.disk : "Insert disk";
-            color: root.loaded ? Theme.text : Theme.text-muted;
+            text: root.loaded ? root.drive.disk : root.drive.name;
+            color: root.loaded ? Theme.text : Theme.text-faint;
             font-size: Theme.text-size;
             vertical-alignment: center;
             overflow: elide;
@@ -67,7 +70,7 @@ export component DriveSlot inherits Rectangle {
 
         if root.loaded: IconButton {
             icon: @image-url("../icons/eject.svg");
-            description: "Eject the disk in drive " + root.number;
+            description: "Eject the disk in " + root.drive.name;
             clicked => { root.eject(); }
         }
     }

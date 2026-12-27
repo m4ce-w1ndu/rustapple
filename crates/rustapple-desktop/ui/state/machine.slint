@@ -1,0 +1,56 @@
+// What a window needs to know about the running machine (REQ-UI-019).
+//
+// The files in this folder are the contract between the Rust code and the shell
+// of a platform. They contain data and callbacks but nothing visible, and
+// import nothing from a shell.
+
+// A disk drive, for floppies or for a hard disk (REQ-UI-004, REQ-UI-005).
+export struct Drive {
+    name: string,
+    // The file name of the disk, or empty.
+    disk: string,
+    hard-disk: bool,
+    // Whether the machine has a controller for it.
+    connected: bool,
+}
+
+export global MachineState {
+    // The picture made by the core (REQ-VIDEO-001).
+    in property <image> frame;
+
+    // The state of the machine (REQ-UI-003, REQ-UI-005).
+    in property <bool> running;
+    in property <bool> faulted;
+    in property <string> state;
+    in property <string> message;
+    in property <string> model;
+    in property <string> memory;
+    in property <string> speed;
+
+    // Two floppy drives, then two hard disks, and the floppy drive that is
+    // turning, or -1.
+    in property <[Drive]> drives;
+    in property <int> active-drive: -1;
+
+    // Sound and picture settings (REQ-UI-008, REQ-UI-011).
+    in property <bool> sound-on: true;
+    in property <bool> sound-available: true;
+    in property <[string]> monitors;
+    in property <int> monitor;
+    in-out property <bool> integer-scaling;
+
+    in property <string> version;
+
+    callback toggle-pause();
+    callback reset();
+    callback restart();
+    // Drives are numbered as in `drives`.
+    callback insert-disk(drive: int);
+    callback eject-disk(drive: int);
+    callback load-rom();
+    callback toggle-sound();
+    callback select-monitor(index: int);
+    // Called with the text of a key and the state of its modifiers. Returns
+    // whether the machine took the key (REQ-UI-006).
+    callback key-pressed(text: string, control: bool, meta: bool) -> bool;
+}

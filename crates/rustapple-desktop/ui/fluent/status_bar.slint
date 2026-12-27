@@ -1,3 +1,4 @@
+import { MachineState } from "../state/machine.slint";
 import { Theme } from "theme.slint";
 
 // A short piece of information in the status bar.
@@ -8,16 +9,9 @@ component StatusText inherits Text {
 }
 
 // The strip below the display: the state of the machine and the last message
-// on the left, model and speed on the right (REQ-UI-005).
+// on the left, disks, memory, model and speed on the right (REQ-UI-005).
 export component StatusBar inherits Rectangle {
-    in property <bool> running;
-    in property <bool> faulted;
-    in property <string> state;
-    in property <string> message;
-    in property <string> model;
-    in property <string> speed;
-
-    height: 30px;
+    height: 28px;
     vertical-stretch: 0;
     background: Theme.layer;
 
@@ -30,7 +24,7 @@ export component StatusBar inherits Rectangle {
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
-        spacing: 9px;
+        spacing: 8px;
 
         Rectangle {
             width: 8px;
@@ -39,32 +33,54 @@ export component StatusBar inherits Rectangle {
                 width: 8px;
                 height: 8px;
                 border-radius: 4px;
-                background: root.faulted ? Theme.bad : root.running ? Theme.good : Theme.caution;
+                background: MachineState.faulted ? Theme.bad : MachineState.running ? Theme.good : Theme.caution;
             }
         }
 
         StatusText {
-            text: root.state;
+            text: MachineState.state;
             color: Theme.text;
         }
 
         StatusText {
-            text: root.message;
-            color: root.faulted ? Theme.bad : Theme.text-muted;
+            text: MachineState.message;
+            color: MachineState.faulted ? Theme.bad : Theme.text-muted;
             overflow: elide;
             horizontal-stretch: 1;
         }
 
-        StatusText {
-            text: root.model;
+        // Only drives that hold a disk are worth the space.
+        for drive in MachineState.drives: HorizontalLayout {
+            visible: drive.disk != "" && drive.connected;
+            max-width: self.visible ? 150px : 0px;
+            spacing: 5px;
+
+            if parent.visible: Image {
+                source: drive.hard-disk ? @image-url("../icons/hard-disk.svg") : @image-url("../icons/disk.svg");
+                colorize: Theme.text-muted;
+                width: 14px;
+            }
+
+            if parent.visible: StatusText {
+                text: drive.disk;
+                overflow: elide;
+            }
         }
 
         StatusText {
-            text: root.speed;
+            text: MachineState.model;
+        }
+
+        StatusText {
+            text: MachineState.memory;
+        }
+
+        StatusText {
+            text: MachineState.speed;
             horizontal-alignment: right;
             // Wide enough for the usual numbers, so that nothing moves when
             // they change.
-            min-width: 124px;
+            min-width: 112px;
         }
     }
 }
