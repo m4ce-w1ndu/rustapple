@@ -15,6 +15,7 @@ use crate::emulator::{Emulator, RunState};
 use crate::keyboard::{KeyQueue, translate};
 use crate::media::{Media, read_media};
 use crate::pacer::FramePacer;
+use crate::rom_folder::{find_roms, rom_folder};
 
 /// The code Slint generates from the files in `ui`.
 ///
@@ -113,10 +114,11 @@ impl Session {
         is_disk
     }
 
-    /// Loads the files named on the command line (REQ-UI-010).
+    /// Loads several files, such as those named on the command line
+    /// (REQ-UI-010).
     ///
     /// The first disk goes in drive 1 and the second in drive 2.
-    fn load_arguments(&mut self, window: &MainWindow, paths: impl Iterator<Item = PathBuf>) {
+    fn load_files(&mut self, window: &MainWindow, paths: impl Iterator<Item = PathBuf>) {
         let mut drive = 0;
         for path in paths {
             if self.load_file(window, &path, drive) {
@@ -230,9 +232,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
     if let Some(error) = sound_error {
         window.set_status(slint::format!("Running without sound: {error}"));
     }
+    // Files from the command line come last, so that they win over the folder.
+    let folder_roms = rom_folder().map_or_else(Vec::new, |folder| find_roms(&folder));
+    let arguments = std::env::args_os().skip(1).map(PathBuf::from);
     session
         .borrow_mut()
-        .load_arguments(&window, std::env::args_os().skip(1).map(PathBuf::from));
+        .load_files(&window, folder_roms.into_iter().chain(arguments));
     window.on_toggle_pause(with_session(&window, &session, Session::toggle_pause));
     window.on_reset(with_session(&window, &session, Session::reset));
     window.on_restart(with_session(&window, &session, Session::restart));
