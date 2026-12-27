@@ -7,6 +7,7 @@ pub mod app;
 pub mod audio;
 pub mod display;
 pub mod emulator;
+pub mod inspector;
 pub mod keyboard;
 pub mod launch;
 pub mod media;
