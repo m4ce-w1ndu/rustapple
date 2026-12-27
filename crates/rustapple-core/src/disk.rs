@@ -98,8 +98,8 @@ pub struct DiskImage {
     write_protected: bool,
     /// Whether the data has changed since the host last had it.
     is_changed: bool,
-    /// Whether something was written that this format cannot hold.
-    has_lost_data: bool,
+    /// The tracks that hold something this format cannot store, one bit each.
+    lost_tracks: u64,
 }
 
 impl DiskImage {
@@ -121,7 +121,7 @@ impl DiskImage {
             data,
             write_protected: false,
             is_changed: false,
-            has_lost_data: false,
+            lost_tracks: 0,
         })
     }
 
@@ -159,7 +159,7 @@ impl DiskImage {
     /// Says whether a program has written something that a sector image cannot
     /// hold, such as a copy-protected track (REQ-DISK-004).
     pub fn has_lost_data(&self) -> bool {
-        self.has_lost_data
+        self.lost_tracks != 0
     }
 
     /// Takes over a track that has been written (REQ-DISK-004).
@@ -180,9 +180,12 @@ impl DiskImage {
                 return;
             }
         };
+        // A program may still be in the middle of the track. When it is done,
+        // the track is stored again and the mark disappears.
+        self.lost_tracks &= !(1 << track);
         for (sector, place) in decode_track(track as u8, bytes).iter().zip(order) {
             let Some(sector) = sector else {
-                self.has_lost_data = true;
+                self.lost_tracks |= 1 << track;
                 continue;
             };
             let start = usize::from(*place) * SECTOR_SIZE;
@@ -355,9 +358,8 @@ impl DiskDrive {
         let at = |back: usize| (self.position + length - back) % length;
         let found = (2..MARKER_REACH)
             .find(|back| (0..3).all(|index| self.track[at(back - index)] == marker[index]));
-        for back in 0..=found.unwrap_or(0) {
-            if found.is_some() {
-                let place = at(back);
+        if let Some(found) = found {
+            for place in (0..=found).map(at) {
                 self.track[place] = 0xFF;
             }
         }

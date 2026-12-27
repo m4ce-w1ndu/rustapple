@@ -14,7 +14,7 @@ PORT    = $C080+SLOT*16
 SELECT  = PORT          ; write the unit
 NUMBER  = PORT+1        ; write the block, two bytes
 EXECUTE = PORT+3        ; write the command, read the error
-DATA    = PORT+4        ; read the next byte of the block
+DATA    = PORT+4        ; the next byte of the block
 BLOCKS  = PORT+5        ; read the size of the volume, two bytes
 
         .org $C000+SLOT*256
@@ -58,8 +58,10 @@ driver: lda UNIT
         ldx BLOCKS
         ldy BLOCKS+1
         lda COMMAND
-        cmp #1
-        bne @done
+        beq @done       ; status
+        cmp #2
+        beq @write
+        bcs @done       ; format has nothing to copy
         ; Copy the block, 256 bytes at a time.
         ldy #0
 @low:   lda DATA
@@ -77,3 +79,16 @@ driver: lda UNIT
         rts
 @error: sec
         rts
+
+@write: ldy #0
+@from:  lda (BUFFER),y
+        sta DATA
+        iny
+        bne @from
+        inc BUFFER+1
+@upper: lda (BUFFER),y
+        sta DATA
+        iny
+        bne @upper
+        dec BUFFER+1
+        jmp @done
