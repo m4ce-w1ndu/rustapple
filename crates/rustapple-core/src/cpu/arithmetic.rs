@@ -220,7 +220,7 @@ impl Cpu {
     /// The chip uses the bus while it calculates. The NMOS version writes the
     /// old value back first, and the 65C02 reads it a second time. Devices see
     /// that extra access.
-    fn modify(
+    pub(super) fn modify(
         &mut self,
         bus: &mut impl Bus,
         mode: Mode,

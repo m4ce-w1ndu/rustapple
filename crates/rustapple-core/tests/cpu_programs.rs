@@ -54,3 +54,10 @@ fn run_program(variant: CpuVariant, name: &str) {
 fn nmos_functional_test() {
     run_program(CpuVariant::Nmos6502, "RUSTAPPLE_TEST_6502");
 }
+
+/// Checks the instructions added by the 65C02 (REQ-CORE-001).
+#[test]
+#[ignore = "needs an external test image"]
+fn cmos_extended_test() {
+    run_program(CpuVariant::Cmos65C02, "RUSTAPPLE_TEST_65C02");
+}

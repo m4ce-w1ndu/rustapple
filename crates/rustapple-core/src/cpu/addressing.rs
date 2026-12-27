@@ -23,6 +23,8 @@ pub(super) enum Mode {
     IndexedIndirect,
     /// A pointer in page zero, with Y added afterwards. Written `(zp),Y`.
     IndirectIndexed,
+    /// A pointer in page zero without an index. Written `(zp)`, 65C02 only.
+    ZeroPageIndirect,
 }
 
 /// What an instruction does with its operand.
@@ -70,6 +72,10 @@ impl Cpu {
                 let base = read_zero_page_word(bus, pointer);
                 let (address, extra) = self.index(bus, base, self.y, access);
                 (address, 5 + extra)
+            }
+            Mode::ZeroPageIndirect => {
+                let pointer = self.fetch_byte(bus);
+                (read_zero_page_word(bus, pointer), 5)
             }
         }
     }

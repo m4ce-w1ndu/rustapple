@@ -5,6 +5,7 @@
 
 mod addressing;
 mod arithmetic;
+mod cmos;
 
 use std::error::Error;
 use std::fmt;
@@ -389,10 +390,13 @@ impl Cpu {
             0xD6 => self.add_to_memory(bus, Mode::ZeroPageX, 0xFF),
             0xCE => self.add_to_memory(bus, Mode::Absolute, 0xFF),
             0xDE => self.add_to_memory(bus, Mode::AbsoluteX, 0xFF),
-            _ => {
-                self.pc = address;
-                return Err(CpuError::UnsupportedOpcode { opcode, address });
-            }
+            _ => match self.step_cmos(bus, opcode) {
+                Some(cycles) => cycles,
+                None => {
+                    self.pc = address;
+                    return Err(CpuError::UnsupportedOpcode { opcode, address });
+                }
+            },
         };
         Ok(cycles)
     }
