@@ -65,6 +65,8 @@ pub struct Volume {
     write_protected: bool,
     /// Whether the data has changed since the host last had it.
     is_changed: bool,
+    /// How many blocks have been changed so far.
+    changes: u64,
 }
 
 impl Volume {
@@ -120,6 +122,7 @@ impl Volume {
             blocks: blocks as u16,
             write_protected,
             is_changed: false,
+            changes: 0,
         })
     }
 
@@ -149,6 +152,14 @@ impl Volume {
         self.is_changed
     }
 
+    /// Returns how many blocks have been changed so far (REQ-DISK-004).
+    ///
+    /// If this number stands still, the program has probably finished, and it is
+    /// a good moment to save.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
     /// Notes that the host has saved the image (REQ-DISK-004).
     pub fn mark_saved(&mut self) {
         self.is_changed = false;
@@ -171,6 +182,7 @@ impl Volume {
         if old != bytes {
             old.copy_from_slice(bytes);
             self.is_changed = true;
+            self.changes += 1;
         }
         true
     }
