@@ -27,6 +27,7 @@ pub struct Emulator {
     machine: Machine,
     /// The system ROM, kept for when the machine is switched on again.
     rom: Vec<u8>,
+    config: MachineConfig,
     state: RunState,
 }
 
@@ -37,10 +38,11 @@ impl Emulator {
     /// # Errors
     ///
     /// Returns [`RomSizeError`] if the ROM image has the wrong size.
-    pub fn new(rom: &[u8]) -> Result<Self, RomSizeError> {
+    pub fn new(config: MachineConfig, rom: &[u8]) -> Result<Self, RomSizeError> {
         Ok(Self {
-            machine: Machine::new(MachineConfig::default(), rom)?,
+            machine: Machine::new(config, rom)?,
             rom: rom.to_vec(),
+            config,
             state: RunState::Running,
         })
     }
@@ -52,8 +54,8 @@ impl Emulator {
     ///
     /// Panics if the built-in ROM has the wrong size, which the tests rule
     /// out.
-    pub fn with_diagnostic_rom() -> Self {
-        Self::new(&diagnostic_rom()).expect("the built-in ROM should have the right size")
+    pub fn with_diagnostic_rom(config: MachineConfig) -> Self {
+        Self::new(config, &diagnostic_rom()).expect("the built-in ROM should have the right size")
     }
 
     /// Returns the run state (REQ-UI-005).
@@ -107,8 +109,8 @@ impl Emulator {
     /// Memory is cleared. The disks and the disk controller's ROM stay in
     /// place, so the machine starts from drive 1 if there is a disk in it.
     pub fn restart(&mut self) {
-        let mut machine = Machine::new(MachineConfig::default(), &self.rom)
-            .expect("the ROM was accepted when it was loaded");
+        let mut machine =
+            Machine::new(self.config, &self.rom).expect("the ROM was accepted when it was loaded");
         machine.bus.disk = std::mem::take(&mut self.machine.bus.disk);
         // The new machine has reset an empty card, so reset the real one too.
         machine.bus.disk.reset();
@@ -207,7 +209,7 @@ mod tests {
     /// Checks that only a running machine produces frames (REQ-UI-003).
     #[test]
     fn pause_stops_frames() {
-        let mut emulator = Emulator::with_diagnostic_rom();
+        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
         assert_eq!(frames_shown(&mut emulator), 1);
         emulator.toggle_pause();
         assert_eq!(frames_shown(&mut emulator), 0);
@@ -219,7 +221,7 @@ mod tests {
     /// (REQ-CORE-012, REQ-UI-005).
     #[test]
     fn fault_is_remembered() {
-        let mut emulator = Emulator::new(&FAULTY_ROM).unwrap();
+        let mut emulator = Emulator::new(MachineConfig::default(), &FAULTY_ROM).unwrap();
         assert_eq!(frames_shown(&mut emulator), 0);
         let fault = emulator.state();
         assert!(matches!(fault, RunState::Faulted(_)));
@@ -231,7 +233,7 @@ mod tests {
     /// (REQ-UI-003).
     #[test]
     fn reset_recovers_from_a_fault() {
-        let mut emulator = Emulator::new(&FAULTY_ROM).unwrap();
+        let mut emulator = Emulator::new(MachineConfig::default(), &FAULTY_ROM).unwrap();
         frames_shown(&mut emulator);
         emulator.reset();
         assert_eq!(emulator.state(), RunState::Running);
@@ -245,7 +247,7 @@ mod tests {
     /// (REQ-UI-005).
     #[test]
     fn fault_text_is_helpful() {
-        let mut emulator = Emulator::new(&FAULTY_ROM).unwrap();
+        let mut emulator = Emulator::new(MachineConfig::default(), &FAULTY_ROM).unwrap();
         frames_shown(&mut emulator);
         assert_eq!(
             emulator.state().to_string(),
@@ -257,7 +259,7 @@ mod tests {
     /// (REQ-UI-009).
     #[test]
     fn restart_keeps_disks() {
-        let mut emulator = Emulator::with_diagnostic_rom();
+        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
         emulator.machine.bus.memory.write(0x0300, 1);
         let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
         emulator.machine.bus.disk.drive_mut(0).insert(disk);
@@ -274,7 +276,7 @@ mod tests {
     /// machine again (REQ-UI-004, REQ-UI-010).
     #[test]
     fn media_goes_to_its_place() {
-        let mut emulator = Emulator::with_diagnostic_rom();
+        let mut emulator = Emulator::with_diagnostic_rom(MachineConfig::default());
         let disk = DiskImage::new(DiskFormat::DosOrder, vec![0; 143_360]).unwrap();
         let message = emulator.load(Media::Disk(disk), 1);
         assert_eq!(message, "Disk inserted in drive 2.");

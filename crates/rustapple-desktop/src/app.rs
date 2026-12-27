@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rfd::AsyncFileDialog;
+use rustapple_core::machine::MachineConfig;
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 use crate::audio::SilentAudio;
@@ -49,7 +50,7 @@ impl Session {
     /// Creates a session with a running machine (REQ-UI-003).
     fn new() -> Self {
         Self {
-            emulator: Emulator::with_diagnostic_rom(),
+            emulator: Emulator::with_diagnostic_rom(MachineConfig::default()),
             pacer: FramePacer::default(),
             keys: KeyQueue::default(),
             display: FrameImage::default(),
