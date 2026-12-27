@@ -1,0 +1,101 @@
+# RustApple II architecture
+
+This document describes how RustApple II is divided and how data moves through it. The requirements it refers to are in [requirements.md](requirements.md), which also records what is working today. Parts of the design described here that have no code yet are named as such.
+
+## Crates
+
+The workspace has two crates. The dependency goes one way only: the frontend knows about the core, and the core knows nothing about the frontend.
+
+```mermaid
+flowchart TD
+    subgraph frontends [Frontends]
+        desktop[rustapple-desktop]
+        mobile[rustapple-mobile, future]
+    end
+    ui[rustapple-ui, future shared Slint components]
+    core[rustapple-core]
+    desktop --> core
+    mobile --> core
+    desktop -.-> ui
+    mobile -.-> ui
+```
+
+`rustapple-core` is the Apple II itself. It holds the processor, memory, soft switches, keyboard latch, speaker, drives and framebuffer. It uses only the Rust standard library and has no access to files, clocks, windows or sound devices (REQ-PLAT-001). Everything it needs arrives as an argument, which makes a run repeatable and easy to test.
+
+`rustapple-desktop` is the program the user starts. It owns the Slint window, decides when to run the next frame, translates key presses, and reports faults. It will also own the file dialog and the audio device.
+
+## Inside the core
+
+`Machine` is the type a frontend uses. It contains a `Cpu`, a `SystemBus`, two `DiskDrive` values and a `FrameBuffer`. The bus owns `Memory` and all the devices that the processor reaches through addresses.
+
+The processor does not know what it is connected to. It runs against the `Bus` trait, which has one method to read a byte and one to write a byte. In the machine this is the `SystemBus`. In processor tests it is a plain array. Reads take `&mut self` because on an Apple II a read can change the machine: reading `$C030` clicks the speaker, and reading `$C050` turns on graphics.
+
+Time is measured in processor cycles. The processor finishes an instruction and reports its cycle count, and the bus then moves its devices forward by that amount. This gives instruction accuracy, not cycle accuracy: a speaker flip takes effect at the start of its instruction, up to a few microseconds early. That is enough for this stage. The Disk II data latch and mid-frame video changes may need finer timing, which could be added by letting the `Bus` trait report each cycle without changing the frontend.
+
+## The host interface
+
+Three traits connect the core to a frontend (REQ-PLAT-004). `InputSource` is asked for an `InputState` at the start of each frame. `VideoOutput` receives the finished `FrameBuffer`. `AudioOutput` receives a slice of samples. A frontend passes all three to `Machine::run_frame`.
+
+The traits work a frame at a time, so a frontend can wrap whatever its platform offers and the core never waits for it. An audio implementation should copy the samples to a queue and let the device's own thread read from there.
+
+## The frame loop
+
+The frontend's timer fires more often than the Apple II draws frames. On each tick the frame pacer compares the time that has passed with the length of an Apple II frame, about 16.7 milliseconds, and says how many frames are due. The usual answer is zero or one.
+
+```mermaid
+flowchart TD
+    tick[Slint timer fires] --> running{Machine running?}
+    running -- No --> idle[Wait for next tick]
+    running -- Yes --> due{Is a frame due?}
+    due -- No --> idle
+    due -- Yes --> input[Poll InputSource and update keyboard latch and buttons]
+    input --> step[CPU executes one instruction]
+    step --> fault{Unsupported opcode?}
+    fault -- Yes --> stop[Pause and show the fault]
+    fault -- No --> advance[Advance devices and speaker by the cycles used]
+    advance --> done{Frame's cycles used up?}
+    done -- No --> step
+    done -- Yes --> render[Generate the framebuffer]
+    render --> video[Pass the frame to VideoOutput]
+    video --> audio[Pass buffered samples to AudioOutput]
+    audio --> due
+    video -. Slint image .-> present[Slint draws the window]
+```
+
+The core draws the whole picture at the end of the frame. Programs that change display mode partway down the screen will need the picture to be drawn line by line, and that work belongs with the real display modes (REQ-VIDEO-003). Until those exist, the frame contains a test pattern.
+
+The emulator runs on the user interface thread, since a frame takes far less time to emulate than to display. If that changes, `Machine` can move to a worker thread, because it owns all its data and shares nothing.
+
+## Loading a disk
+
+The frontend handles the file and the core handles its contents. This split matters on mobile systems, where a document picker may give access to bytes without giving a usable path. The core side exists now. The file dialog and the controller that reads the inserted image are still to be written.
+
+```mermaid
+flowchart TD
+    click[User chooses Load Disk] --> picker[Frontend opens the system file picker]
+    picker --> chosen{File chosen?}
+    chosen -- No --> unchanged[Leave the drive as it was]
+    chosen -- Yes --> read[Frontend reads the bytes]
+    read --> readable{Read succeeded?}
+    readable -- No --> error[Show the reason in the status line]
+    readable -- Yes --> format{Known extension?}
+    format -- No --> error
+    format -- Yes --> size{Size right for the format?}
+    size -- No --> error
+    size -- Yes --> insert[Insert the image into the DiskDrive]
+    insert --> controller[Disk II controller reads it when the program asks]
+```
+
+The image is checked completely before the drive is touched, so a bad file never replaces a good disk.
+
+## Adding mobile frontends
+
+A `rustapple-mobile` crate will sit beside the desktop crate and depend on the same core. It will supply its own `InputSource`, fed by an on-screen keyboard and touch controls, and its own `AudioOutput`. It will use the platform's document picker, and it must pause the machine when the system sends the application to the background. None of this requires a change in the core (REQ-PLAT-003).
+
+The Slint files are arranged with sharing in mind. The display and the control bar are separate components in `crates/rustapple-desktop/ui/components`, and they talk to the outside only through properties and callbacks. The main window arranges them for a desktop. When the mobile crate is started, the components will move to a `rustapple-ui` crate, together with the code that turns a `FrameBuffer` into a Slint image, and each frontend will keep only its own window layout. Creating that crate now would mean guessing what the mobile layout needs.
+
+Slint supports Android through an activity backend and iOS through its winit backend. Both start the program differently from a desktop system, so the entry point stays in the frontend crate.
+
+## Errors
+
+The core returns typed errors and does not log or panic on bad input. The frontend decides how to tell the user. A processor fault leaves the machine stopped at the faulting instruction, where its state can be inspected, and a reset starts it again.
