@@ -52,6 +52,78 @@ impl Status {
     }
 }
 
+/// The processor models used in the Apple II family (REQ-CORE-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CpuVariant {
+    /// The original NMOS 6502, found in the Apple II, II Plus and early IIe.
+    #[default]
+    Nmos6502,
+    /// The CMOS 65C02, found in the enhanced Apple IIe.
+    Cmos65C02,
+}
+
+/// Address of the vector that holds the first instruction's address.
+const RESET_VECTOR: u16 = 0xFFFC;
+
+/// Cycles from the end of a reset to the first instruction.
+const RESET_CYCLES: u32 = 7;
+
+/// The registers and state of the processor (REQ-CORE-001).
+///
+/// Registers are public so that tests and debuggers can inspect and set them.
+#[derive(Debug, Clone)]
+pub struct Cpu {
+    variant: CpuVariant,
+    /// The accumulator, A.
+    pub a: u8,
+    /// The X index register.
+    pub x: u8,
+    /// The Y index register.
+    pub y: u8,
+    /// The stack pointer, an offset into page one.
+    pub sp: u8,
+    /// The program counter.
+    pub pc: u16,
+    /// The status register, P.
+    pub status: Status,
+}
+
+impl Cpu {
+    /// Creates a processor of the given variant (REQ-CORE-001).
+    ///
+    /// Call [`Cpu::reset`] before running it, since the program counter is
+    /// not valid until the reset vector has been read.
+    pub fn new(variant: CpuVariant) -> Self {
+        Self {
+            variant,
+            a: 0,
+            x: 0,
+            y: 0,
+            sp: 0,
+            pc: 0,
+            status: Status::default(),
+        }
+    }
+
+    /// Resets the processor and returns the cycles used (REQ-CORE-002,
+    /// REQ-CORE-003).
+    ///
+    /// A, X and Y keep their values, as they do on the chip.
+    pub fn reset(&mut self, bus: &mut impl Bus) -> u32 {
+        // Internally a reset is an interrupt whose three stack writes are
+        // turned into reads. Nothing is stored, but the pointer still moves.
+        self.sp = self.sp.wrapping_sub(3);
+        self.status.interrupt_disable = true;
+        // The NMOS chip leaves decimal mode as it was, so ROMs have to clear
+        // it themselves. The CMOS chip clears it here.
+        if self.variant == CpuVariant::Cmos65C02 {
+            self.status.decimal = false;
+        }
+        self.pc = bus.read_word(RESET_VECTOR);
+        RESET_CYCLES
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +160,32 @@ mod tests {
             let mut status = Status::default();
             status.set_zero_negative(value);
             assert_eq!((status.zero, status.negative), (zero, negative));
+        }
+    }
+
+    /// Checks the vector, stack pointer and interrupt flag after a reset
+    /// (REQ-CORE-003).
+    #[test]
+    fn reset_follows_the_vector() {
+        let mut bus = FlatBus(vec![0; 0x1_0000]);
+        bus.write(0xFFFC, 0x62);
+        bus.write(0xFFFD, 0xFA);
+        let mut cpu = Cpu::new(CpuVariant::Nmos6502);
+
+        assert_eq!(cpu.reset(&mut bus), 7);
+        assert_eq!((cpu.pc, cpu.sp), (0xFA62, 0xFD));
+        assert!(cpu.status.interrupt_disable);
+    }
+
+    /// Checks that only the 65C02 leaves decimal mode on reset
+    /// (REQ-CORE-001, REQ-CORE-003).
+    #[test]
+    fn reset_clears_decimal_mode_on_cmos_only() {
+        for (variant, expected) in [(CpuVariant::Nmos6502, true), (CpuVariant::Cmos65C02, false)] {
+            let mut cpu = Cpu::new(variant);
+            cpu.status.decimal = true;
+            cpu.reset(&mut FlatBus(vec![0; 0x1_0000]));
+            assert_eq!(cpu.status.decimal, expected);
         }
     }
 }
