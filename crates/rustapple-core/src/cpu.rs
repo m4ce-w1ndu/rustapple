@@ -48,7 +48,6 @@ impl Status {
     /// Sets the zero and negative flags from a result (REQ-CORE-001).
     ///
     /// Most instructions that load or compute a value do this.
-    #[cfg_attr(not(test), expect(dead_code))]
     fn set_zero_negative(&mut self, value: u8) {
         self.zero = value == 0;
         self.negative = value & 0x80 != 0;
@@ -141,12 +140,30 @@ impl Cpu {
         let cycles = match opcode {
             // NOP
             0xEA => 2,
+            // LDA and LDX with an immediate operand
+            0xA9 => {
+                self.a = self.fetch_byte(bus);
+                self.status.set_zero_negative(self.a);
+                2
+            }
+            0xA2 => {
+                self.x = self.fetch_byte(bus);
+                self.status.set_zero_negative(self.x);
+                2
+            }
             _ => {
                 self.pc = address;
                 return Err(CpuError::UnsupportedOpcode { opcode, address });
             }
         };
         Ok(cycles)
+    }
+
+    /// Fetches the byte after the opcode and moves past it (REQ-CORE-001).
+    fn fetch_byte(&mut self, bus: &mut impl Bus) -> u8 {
+        let value = bus.read(self.pc);
+        self.pc = self.pc.wrapping_add(1);
+        value
     }
 }
 
@@ -267,5 +284,20 @@ mod tests {
         let error = cpu.step(&mut bus).unwrap_err();
         assert_eq!(error.to_string(), "unsupported opcode $02 at $0300");
         assert_eq!(cpu.pc, 0x0300);
+    }
+
+    /// Checks that immediate loads set the register and flags
+    /// (REQ-CORE-001, REQ-CORE-002).
+    #[test]
+    fn immediate_loads() {
+        let (mut cpu, mut bus) = prepare(&[0xA9, 0x80, 0xA2, 0x00]);
+        assert_eq!(cpu.step(&mut bus), Ok(2));
+        assert_eq!(cpu.a, 0x80);
+        assert!(cpu.status.negative);
+
+        cpu.x = 0xFF;
+        assert_eq!(cpu.step(&mut bus), Ok(2));
+        assert_eq!(cpu.x, 0);
+        assert!(cpu.status.zero);
     }
 }
