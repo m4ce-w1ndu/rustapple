@@ -3,6 +3,10 @@
 /// Samples that the chip plays in a second.
 const SAMPLES_PER_SECOND: u32 = 22_257;
 
+/// How much of a constant level is left after each sample. The speaker cannot
+/// hold one.
+const DECAY: f32 = 0.999;
+
 /// Bytes in each of the two queues.
 const QUEUE_BYTES: usize = 0x400;
 
@@ -31,6 +35,10 @@ pub struct SoundChip {
     /// The queues that have become half empty or empty.
     status: u8,
     phases: [u32; 4],
+    /// The last sample unless the chip was silent, and what the speaker made of
+    /// it.
+    last_level: Option<f32>,
+    last_output: f32,
     sample_rate: u32,
     /// Parts of a sample of the chip that have passed.
     time: u64,
@@ -50,6 +58,8 @@ impl SoundChip {
             lengths: [0; 2],
             status: 0,
             phases: [0; 4],
+            last_level: None,
+            last_output: 0.0,
             sample_rate,
             time: 0,
             host_time: 0,
@@ -135,9 +145,12 @@ impl SoundChip {
         (self.memory[start + place], has_news != 0)
     }
 
-    /// Plays one sample and says whether the program should send more
-    /// (REQ-MAC-020).
-    fn play(&mut self) -> (f32, bool) {
+    /// Plays one sample, unless the chip is off, and says whether the program
+    /// should send more (REQ-MAC-020).
+    ///
+    /// The four waves are added. The ROM uses only a quarter of the range for
+    /// each of them, so that they do not become too loud.
+    fn play(&mut self) -> (Option<f32>, bool) {
         let level = |byte: u8| (f32::from(byte) - 128.0) / 128.0;
         match self.register(register::MODE) & 3 {
             1 => {
@@ -150,7 +163,7 @@ impl SoundChip {
                 } else {
                     level(left)
                 };
-                (sample, wants_left || is_stereo && wants_right)
+                (Some(sample), wants_left || is_stereo && wants_right)
             }
             2 => {
                 let mut sum = 0.0;
@@ -163,9 +176,9 @@ impl SoundChip {
                     let place = self.phases[voice] >> 15 & 0x1FF;
                     sum += level(self.memory[voice * 0x200 + place as usize]);
                 }
-                (sum / 4.0, false)
+                (Some(sum), false)
             }
-            _ => (0.0, false),
+            _ => (None, false),
         }
     }
 
@@ -179,10 +192,17 @@ impl SoundChip {
             let (sample, wants) = self.play();
             wants_more |= wants;
             let volume = f32::from(self.register(register::VOLUME) >> 5) / 7.0;
+            let level = sample.map(|sample| sample * volume);
+            // Where a sound begins, its level makes no noise by itself.
+            let step = level
+                .zip(self.last_level)
+                .map_or(0.0, |(new, old)| new - old);
+            let output = step + DECAY * self.last_output;
+            (self.last_level, self.last_output) = (level, output);
             self.host_time += self.sample_rate;
             while self.host_time >= SAMPLES_PER_SECOND {
                 self.host_time -= SAMPLES_PER_SECOND;
-                self.samples.push(sample * volume);
+                self.samples.push(output.clamp(-1.0, 1.0));
             }
         }
         wants_more
@@ -214,7 +234,8 @@ mod tests {
         assert_eq!(chip.read(register::QUEUE_STATUS), 1);
         assert_eq!(chip.read(register::QUEUE_STATUS), 0);
         let samples = chip.take_samples();
-        assert_eq!((samples.len(), samples[0], samples[1]), (100, -1.0, 0.0));
+        assert_eq!((samples.len(), samples[0]), (100, 0.0));
+        assert!((samples[1] - 1.0).abs() < 0.01);
     }
 
     /// Checks that a wave repeats with its own speed (REQ-MAC-020).
@@ -223,7 +244,7 @@ mod tests {
         let mut chip = SoundChip::new(SAMPLES_PER_SECOND);
         for voice in 0..4 {
             for index in 0..0x200 {
-                chip.write(voice * 0x200 + index, if index < 0x100 { 0xFF } else { 0 });
+                chip.write(voice * 0x200 + index, if index < 0x100 { 0x3F } else { 0 });
             }
         }
         chip.write(register::MODE, 2);
@@ -234,6 +255,6 @@ mod tests {
         }
         chip.advance(4, SAMPLES_PER_SECOND);
         let samples = chip.take_samples();
-        assert!(samples[0] < -0.9 && samples[1] > 0.9 && samples[2] < -0.9);
+        assert!(samples[1] > 0.95 && samples[2].abs() < 0.01 && samples[3] > 0.9);
     }
 }

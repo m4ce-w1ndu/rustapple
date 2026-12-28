@@ -30,6 +30,11 @@ const CYCLES_PER_BEAT: u32 = 415_628;
 const ADAPTER_RATE: u32 = 783_360;
 const FLOPPY_RATE: u32 = 7_833_600;
 
+/// Processor cycles that an access to the interface adapter takes, because it
+/// has to wait for the much slower clock of that chip. Programs use this to
+/// measure time.
+const ADAPTER_WAIT: u32 = 40;
+
 /// The size of the picture.
 pub const WIDTH: usize = 640;
 /// Lines of the picture.
@@ -51,7 +56,7 @@ const BANK_WINDOW: u32 = 0x0400_0000;
 /// Settings chosen when a machine is created (REQ-MAC-018).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IiciConfig {
-    /// Megabytes of memory: 2, 8 or 32, half in each bank.
+    /// Megabytes of memory: 2, 8, 32 or 128, half in each bank.
     pub megabytes: usize,
     /// Audio samples per second.
     pub sample_rate: u32,
@@ -131,6 +136,8 @@ pub struct IiciBus {
     adapter_time: Divider,
     floppy_time: Divider,
     has_fault: bool,
+    /// Cycles that the processor has waited for devices.
+    waited: u32,
 }
 
 impl IiciBus {
@@ -152,6 +159,7 @@ impl IiciBus {
             adapter_time: Divider::default(),
             floppy_time: Divider::default(),
             has_fault: false,
+            waited: 0,
         };
         bus.follow_ports();
         bus
@@ -239,7 +247,10 @@ impl IiciBus {
     /// Reads a register of a device (REQ-MAC-018).
     fn read_device(&mut self, region: Region, address: u32) -> u8 {
         match region {
-            Region::Via => self.via.read((address >> 9 & 0x0F) as u8),
+            Region::Via => {
+                self.waited += ADAPTER_WAIT;
+                self.via.read((address >> 9 & 0x0F) as u8)
+            }
             Region::Serial => {
                 let channel = usize::from(address & 0x02 == 0);
                 if address & 0x04 != 0 {
@@ -305,11 +316,14 @@ impl Bus for IiciBus {
         match self.region(address) {
             Region::Ram(index) => self.ram[index] = value,
             Region::Rom(_) => {}
-            Region::Via => match self.via.write((address >> 9 & 0x0F) as u8, value) {
-                Effect::Ports => self.follow_ports(),
-                Effect::ShiftWritten(byte) => self.adb.write(byte),
-                Effect::None => {}
-            },
+            Region::Via => {
+                self.waited += ADAPTER_WAIT;
+                match self.via.write((address >> 9 & 0x0F) as u8, value) {
+                    Effect::Ports => self.follow_ports(),
+                    Effect::ShiftWritten(byte) => self.adb.write(byte),
+                    Effect::None => {}
+                }
+            }
             Region::Serial => {
                 let channel = usize::from(address & 0x02 == 0);
                 if address & 0x04 == 0 {
@@ -446,7 +460,7 @@ impl Iici {
     /// Executes one instruction and lets time pass for everything else
     /// (REQ-MAC-018). Returns whether a picture was finished.
     pub fn step(&mut self) -> bool {
-        let cycles = self.cpu.step(&mut self.bus);
+        let cycles = self.cpu.step(&mut self.bus) + std::mem::take(&mut self.bus.waited);
         self.bus.advance(cycles);
         self.second_cycles += cycles;
         if self.second_cycles >= CYCLES_PER_SECOND {
