@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adb;
+pub mod blank_volume;
 pub mod bus;
 pub mod cd_drive;
 pub mod clock;

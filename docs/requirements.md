@@ -352,6 +352,12 @@ Images of data CDs shall be readable through a CD-ROM drive on the SCSI bus, and
 
 Status: partial. The Quadra 800 starts Mac OS 8.1 from its CD. The launcher does not offer the drive yet, and audio tracks are missing.
 
+### REQ-MAC-026: New hard disks
+
+The user shall be able to create an empty hard disk that a Macintosh can use at once, because Apple's own programs only format disks from Apple. An existing file shall never be erased by this.
+
+Status: partial. The program does not offer this yet.
+
 ## User interface
 
 ### REQ-UI-001: Slint window
