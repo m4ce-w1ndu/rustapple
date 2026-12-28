@@ -24,6 +24,7 @@ pub mod mouse;
 pub mod palette;
 pub mod rom;
 pub mod scsi;
+pub mod scsi96;
 pub mod serial;
 pub mod sound;
 pub mod sound_chip;
