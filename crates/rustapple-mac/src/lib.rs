@@ -12,6 +12,7 @@ pub mod adb;
 pub mod bus;
 pub mod clock;
 pub mod cpu;
+pub mod disk;
 pub mod floppy;
 pub mod gcr;
 pub mod iici;

@@ -12,13 +12,13 @@ use rustapple_mac::adb::Adb;
 use rustapple_mac::bus::MemorySize;
 use rustapple_mac::clock::{Clock, SETTINGS};
 use rustapple_mac::cpu::Activity;
+use rustapple_mac::disk::{DISKS, HardDisk};
 use rustapple_mac::floppy::Floppy;
 use rustapple_mac::iici::{self, Iici, IiciConfig};
 use rustapple_mac::iwm::Iwm;
 use rustapple_mac::keyboard::Keyboard;
 use rustapple_mac::machine::{Machine, MachineConfig};
 use rustapple_mac::rom::{IICI_ROM_SIZE, ROM_SIZE, Rom};
-use rustapple_mac::scsi::{HardDisk, Scsi};
 use rustapple_mac::video::{self, CYCLES_PER_LINE, CYCLES_PER_SECOND, LINES_PER_FRAME};
 use rustapple_mac::volume;
 use slint::platform::Key;
@@ -204,11 +204,11 @@ impl Hardware {
         }
     }
 
-    /// Returns the SCSI port (REQ-MAC-013).
-    fn scsi_mut(&mut self) -> &mut Scsi {
+    /// Returns the hard disks (REQ-MAC-013).
+    fn hard_disks(&mut self) -> &mut [Option<HardDisk>; DISKS] {
         match self {
-            Self::Plus(machine) => &mut machine.bus.scsi,
-            Self::Iici(machine) => &mut machine.bus.scsi,
+            Self::Plus(machine) => &mut machine.bus.scsi.bus.disks,
+            Self::Iici(machine) => &mut machine.bus.scsi.bus.disks,
         }
     }
 
@@ -406,11 +406,11 @@ impl Macintosh {
     /// The settings have a battery and stay as they are.
     pub fn restart(&mut self) {
         let settings = *self.settings();
-        let disks = std::mem::take(&mut self.machine.scsi_mut().disks);
+        let disks = std::mem::take(self.machine.hard_disks());
         let floppies = [0, 1].map(|drive| self.take_floppy(drive));
         *self = Self::new(self.megabytes, self.sample_rate, self.rom.clone());
         self.set_settings(settings);
-        self.machine.scsi_mut().disks = disks;
+        *self.machine.hard_disks() = disks;
         for (drive, floppy) in floppies.into_iter().enumerate() {
             if let Some(floppy) = floppy {
                 self.machine.floppies_mut().drives[drive].insert(floppy);
@@ -447,7 +447,7 @@ impl Macintosh {
                 Ok(unit)
             }
             MacDisk::HardDisk(disk) => {
-                let place = &mut self.machine.scsi_mut().disks[unit];
+                let place = &mut self.machine.hard_disks()[unit];
                 if place.is_some() {
                     return Err("Another hard disk is connected there. Change it in the \
                          launcher."
@@ -496,7 +496,7 @@ impl Macintosh {
 
     /// Returns a hard disk (REQ-DISK-004, REQ-MAC-013).
     fn hard_disk_mut(&mut self, unit: usize) -> Option<&mut HardDisk> {
-        self.machine.scsi_mut().disks[unit].as_mut()
+        self.machine.hard_disks()[unit].as_mut()
     }
 
     /// Returns the two marks of a disk (REQ-DISK-004).
