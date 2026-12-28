@@ -10,6 +10,7 @@
 
 pub mod adb;
 pub mod bus;
+pub mod cd_drive;
 pub mod clock;
 pub mod cpu;
 pub mod disk;

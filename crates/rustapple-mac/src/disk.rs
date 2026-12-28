@@ -1,9 +1,10 @@
-//! The hard disks on the SCSI bus, whichever controller connects them
-//! (REQ-MAC-013, REQ-MAC-014).
+//! The disks on the SCSI bus, whichever controller connects them
+//! (REQ-MAC-013, REQ-MAC-014, REQ-MAC-025).
 
 use std::error::Error;
 use std::fmt;
 
+use crate::cd_drive::CdDrive;
 use crate::volume;
 
 /// Bytes in a block.
@@ -17,10 +18,33 @@ pub(crate) const GOOD: u8 = 0x00;
 pub(crate) const CHECK_CONDITION: u8 = 0x02;
 
 /// Reasons for a failure, each with the sense key and the additional code.
-const UNKNOWN_COMMAND: (u8, u8) = (0x05, 0x20);
+pub(crate) const UNKNOWN_COMMAND: (u8, u8) = (0x05, 0x20);
 pub(crate) const BAD_ADDRESS: (u8, u8) = (0x05, 0x21);
 const NO_SUCH_UNIT: (u8, u8) = (0x05, 0x25);
 const IS_PROTECTED: (u8, u8) = (0x07, 0x27);
+
+/// The number of the CD-ROM drive on the bus.
+const CD_ID: usize = 3;
+
+/// What a drive does in response to a command (REQ-MAC-025).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// Nothing more.
+    Done,
+    /// It sends data, of which the program wants at most some bytes.
+    Data(Vec<u8>, usize),
+    /// It takes some bytes with settings.
+    Settings(usize),
+    /// It cannot, for a reason.
+    Failure((u8, u8)),
+}
+
+/// Reads a number from bytes, with the highest first (REQ-MAC-013).
+pub(crate) fn number(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .fold(0, |value, byte| value << 8 | usize::from(*byte))
+}
 
 /// Why a file cannot be used as a hard disk (REQ-MAC-013).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +144,8 @@ enum Phase {
     /// Blocks for a place on the disk arrive. The numbers are the first byte on
     /// the disk and how many bytes there will be.
     DataOut(Vec<u8>, usize, usize),
+    /// Some bytes with settings arrive.
+    Settings(Vec<u8>, usize),
     /// The disk sends the result.
     Status,
     /// The disk says that the command is complete.
@@ -131,6 +157,8 @@ enum Phase {
 pub struct DiskBus {
     /// The disks with the numbers from 0.
     pub disks: [Option<HardDisk>; DISKS],
+    /// The CD-ROM drive, if there is one.
+    pub cd: Option<CdDrive>,
     /// The disk that is connected.
     selected: usize,
     phase: Phase,
@@ -145,6 +173,15 @@ impl DiskBus {
         self.phase = Phase::Free;
     }
 
+    /// Resets everything on the bus. Disks and discs stay where they are
+    /// (REQ-MAC-013, REQ-MAC-025).
+    pub fn reset(&mut self) {
+        self.release();
+        if let Some(drive) = &mut self.cd {
+            drive.reset();
+        }
+    }
+
     /// Says whether nobody uses the bus (REQ-MAC-013).
     pub fn is_free(&self) -> bool {
         self.phase == Phase::Free
@@ -154,7 +191,7 @@ impl DiskBus {
     /// commands and the direction to the computer (REQ-MAC-013).
     pub fn phase(&self) -> u8 {
         match self.phase {
-            Phase::Free | Phase::DataOut(..) => 0,
+            Phase::Free | Phase::DataOut(..) | Phase::Settings(..) => 0,
             Phase::DataIn(..) => 1,
             Phase::Command(_) => 2,
             Phase::Status => 3,
@@ -165,7 +202,11 @@ impl DiskBus {
     /// Calls the disks whose bits are set and says whether one answers
     /// (REQ-MAC-013).
     pub fn select(&mut self, ids: u8) -> bool {
-        let called = (0..DISKS).find(|id| ids >> id & 1 != 0 && self.disks[*id].is_some());
+        let is_there = |id: usize| match self.disks.get(id) {
+            Some(disk) => disk.is_some(),
+            None => id == CD_ID && self.cd.is_some(),
+        };
+        let called = (0..=CD_ID).find(|id| ids >> id & 1 != 0 && is_there(*id));
         if let Some(id) = called {
             self.selected = id;
             self.phase = Phase::Command(Vec::new());
@@ -194,6 +235,8 @@ impl DiskBus {
                 let length = match bytes[0] >> 5 {
                     0 => 6,
                     5 => 12,
+                    // The makers of drives choose these.
+                    6 | 7 => 10,
                     _ => 10,
                 };
                 if bytes.len() == length {
@@ -212,6 +255,15 @@ impl DiskBus {
                 if data.len() == *length {
                     let (data, place) = (std::mem::take(data), *place);
                     self.store(place, &data);
+                    self.phase = Phase::Status;
+                }
+            }
+            Phase::Settings(data, length) => {
+                data.push(value);
+                if data.len() == *length {
+                    if let Some(drive) = &mut self.cd {
+                        drive.set_mode(data);
+                    }
                     self.phase = Phase::Status;
                 }
             }
@@ -248,16 +300,43 @@ impl DiskBus {
         }
     }
 
+    /// Sends why the last command failed (REQ-MAC-013).
+    fn explain(&mut self, wanted: usize) {
+        let mut answer = vec![0; 18];
+        (answer[0], answer[2], answer[7]) = (0x70, self.sense.0, 10);
+        answer[12] = self.sense.1;
+        self.sense = (0, 0);
+        // The oldest programs leave the length at 0 and mean 4.
+        self.send(answer, if wanted == 0 { 4 } else { wanted });
+    }
+
+    /// Lets the CD-ROM drive follow a command (REQ-MAC-025).
+    fn execute_on_cd(&mut self, command: &[u8]) {
+        let has_unit = command[1] >> 5 == 0 || command[0] == 0x12;
+        if command[0] == 0x03 {
+            return self.explain(usize::from(command[4]));
+        }
+        let Some(drive) = self.cd.as_mut().filter(|_| has_unit) else {
+            return self.fail(NO_SUCH_UNIT);
+        };
+        match drive.execute(command) {
+            Answer::Done | Answer::Settings(0) => {}
+            Answer::Data(data, wanted) => self.send(data, wanted),
+            Answer::Settings(bytes) => self.phase = Phase::Settings(Vec::new(), bytes),
+            Answer::Failure(sense) => self.fail(sense),
+        }
+    }
+
     /// Follows a command (REQ-MAC-013).
     fn execute(&mut self, command: &[u8]) {
+        self.status = GOOD;
+        self.phase = Phase::Status;
+        if self.selected == CD_ID {
+            return self.execute_on_cd(command);
+        }
         let Some(disk) = &self.disks[self.selected] else {
             self.phase = Phase::Free;
             return;
-        };
-        let number = |bytes: &[u8]| {
-            bytes
-                .iter()
-                .fold(0, |value, byte| value << 8 | usize::from(*byte))
         };
         // Short commands have 21 bits for the block, and 0 stands for 256 of
         // them.
@@ -273,8 +352,6 @@ impl DiskBus {
         };
         let wanted = usize::from(command[4]);
         let has_unit = command[1] >> 5 == 0;
-        self.status = GOOD;
-        self.phase = Phase::Status;
         match command[0] {
             // Is it ready, rezero, seek, reserve, release, start or stop,
             // lock, verify and flush need no work.
@@ -282,12 +359,7 @@ impl DiskBus {
             // Format. The contents may stay.
             0x04 if has_unit => {}
             0x03 => {
-                let mut answer = vec![0; 18];
-                (answer[0], answer[2], answer[7]) = (0x70, self.sense.0, 10);
-                answer[12] = self.sense.1;
-                self.sense = (0, 0);
-                // The oldest programs leave the length at 0 and mean 4.
-                self.send(answer, if wanted == 0 { 4 } else { wanted });
+                self.explain(wanted);
             }
             0x12 => {
                 // 7F says that there is no such unit.

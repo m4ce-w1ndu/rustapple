@@ -45,7 +45,7 @@ impl Scsi {
     /// Sets the controller and the bus back (REQ-MAC-002, REQ-MAC-013).
     pub fn reset(&mut self) {
         let mut bus = std::mem::take(&mut self.bus);
-        bus.release();
+        bus.reset();
         *self = Self {
             bus,
             ..Self::default()
@@ -92,7 +92,7 @@ impl Scsi {
     fn set_initiator(&mut self, value: u8) {
         let old = std::mem::replace(&mut self.initiator, value);
         if value & initiator::RST != 0 {
-            self.bus.release();
+            self.bus.reset();
             return;
         }
         if old & !value & initiator::ACK != 0 {

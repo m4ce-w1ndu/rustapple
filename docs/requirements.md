@@ -328,6 +328,12 @@ The processor of the Quadra computers shall be emulated with its own memory mana
 
 Status: partial. It agrees with another implementation wherever it shares instructions with the 68030. No machine uses it yet. It calculates sines and similar functions itself, which the real chip leaves to the system, and its caches have no effect.
 
+### REQ-MAC-025: CD-ROM drive
+
+Images of data CDs shall be readable through a CD-ROM drive on the SCSI bus, and a machine shall start from them.
+
+Status: partial. No machine uses the drive yet, and audio tracks are missing.
+
 ## User interface
 
 ### REQ-UI-001: Slint window
