@@ -230,7 +230,7 @@ Status: implemented for the functions that the Macintosh uses.
 
 The clock shall count seconds, and its 256 bytes of settings shall be readable and writable by both kinds of command.
 
-The settings shall be kept when the program ends.
+The settings shall be kept when the program ends, separately for each model.
 
 Status: implemented.
 
@@ -308,7 +308,7 @@ Status: partial. The basic operations are exact and agree with another implement
 
 The Macintosh IIci shall be emulated with its memory map, its 68030 and 68882, the controller that collects interrupts, and the built-in picture with 640 by 480 pixels and up to 256 colours.
 
-Status: partial. System 6 and 7.5.5 start from floppy and hard disks. Expansion cards, disks with 1.4 MB and the second serial port's devices are missing, and times are approximate.
+Status: partial. System 6.0.5 starts from a floppy disk and System 7.5.5 from a hard disk, with up to 128 MB of memory and 256 colours. Expansion cards and disks with 1.4 MB are missing, and times are approximate.
 
 ### REQ-MAC-019: Desktop bus
 
@@ -320,7 +320,7 @@ Status: implemented.
 
 The sound chip of the later computers shall play its two queues and its four waves.
 
-Status: implemented, but compared with no real machine.
+Status: implemented. The start chime of the ROM and the beep of the system have the right pitch and length, but they were compared with no real machine.
 
 ## User interface
 
@@ -440,7 +440,7 @@ Status: partial. The Fluent shell exists. The contract that all shells share is 
 
 ### REQ-UI-020: Choice of computer
 
-The launcher shall offer the Apple II and the Macintosh Plus and show only the settings of the chosen one. Pausing, resetting, restarting, sound and saved machines shall work for both. Tools that only know the Apple II shall be switched off while a Macintosh is used.
+The launcher shall offer the Apple II, the Macintosh Plus and the Macintosh IIci and show only the settings of the chosen one. Pausing, resetting, restarting, sound and saved machines shall work for all of them. Tools that only know the Apple II shall be switched off while a Macintosh is used.
 
 Status: implemented.
 

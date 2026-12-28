@@ -25,11 +25,12 @@ use crate::inspector::parse_address;
 use crate::keyboard::{KeyQueue, translate};
 use crate::launch::{Launched, Started, file_name, profile_for_files};
 use crate::launcher::{FileKind, Launcher, show_choices, strings};
-use crate::macintosh::{self, Macintosh, read_disk};
+use crate::macintosh::{Macintosh, read_disk};
 use crate::media::{Media, read_media};
 use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
 use crate::parameter_memory::ParameterMemory;
+use crate::profile::Computer;
 use crate::profile::{Profile, ProfileStore};
 use crate::rom_folder::rom_folder;
 use crate::tools::{self, LoadMode, Tools};
@@ -120,7 +121,7 @@ impl Session {
             display: FrameImage::default(),
             audio,
             disks: Disks::default(),
-            parameters: ParameterMemory::open(),
+            parameters: ParameterMemory::open(Computer::MacintoshPlus),
             disk_status: Default::default(),
             last_save: None,
             pending: None,
@@ -588,6 +589,7 @@ impl Session {
             let (launched, macintosh) = match started {
                 Started::AppleII(launched) => (*launched, None),
                 Started::Macintosh(mut mac, disks) => {
+                    self.parameters = ParameterMemory::open(mac.computer());
                     mac.set_settings(self.parameters.settings());
                     let idle = Launched {
                         emulator: idle_emulator(sample_rate),
@@ -600,10 +602,14 @@ impl Session {
                 mut emulator,
                 disks,
             } = launched;
-            self.pacer = if macintosh.is_some() {
+            self.pacer = if let Some(mac) = &macintosh {
                 // The tools only know the Apple II.
                 window.global::<ToolsState>().set_panel(0);
-                FramePacer::new(macintosh::FRAME_TIME)
+                let (width, height) = mac.picture_size();
+                let state = window.global::<MachineState>();
+                state.set_picture_width(width as i32);
+                state.set_picture_height(height as i32);
+                FramePacer::new(mac.frame_time())
             } else {
                 FramePacer::default()
             };
@@ -718,7 +724,7 @@ impl Session {
         };
         shown.set_state(state.into());
         shown.set_message(message.into());
-        shown.set_model("Macintosh Plus".into());
+        shown.set_model(mac.computer().usual_name().into());
         shown.set_memory(slint::format!("{} MB", mac.megabytes()));
         if !mac.is_running() {
             shown.set_speed(SharedString::new());

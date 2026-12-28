@@ -299,12 +299,14 @@ export component MainWindow inherits Window {
                 // The Macintosh draws grey as a pattern of black and white dots,
                 // which shows stripes if some of them are larger than others.
                 integer-scaling: MachineState.integer-scaling || MachineState.macintosh;
-                picture-width: MachineState.macintosh ? 512phx : 560phx;
-                picture-height: MachineState.macintosh ? 342phx : 384phx;
-                proportions: MachineState.macintosh ? 512 / 342 : 4 / 3;
+                picture-width: MachineState.macintosh ? MachineState.picture-width * 1phx : 560phx;
+                picture-height: MachineState.macintosh ? MachineState.picture-height * 1phx : 384phx;
+                proportions: MachineState.macintosh ? MachineState.picture-width / MachineState.picture-height : 4 / 3;
                 hides-pointer: MachineState.macintosh && MachineState.running;
                 pointer-moved(x, y) => {
-                    MachineState.pointer-moved(min(511, floor(x * 512)), min(341, floor(y * 342)));
+                    MachineState.pointer-moved(
+                        min(MachineState.picture-width - 1, floor(x * MachineState.picture-width)),
+                        min(MachineState.picture-height - 1, floor(y * MachineState.picture-height)));
                 }
                 pointer-button(pressed) => { MachineState.pointer-button(pressed); }
                 // Typing in one of the tools takes the keyboard away from the

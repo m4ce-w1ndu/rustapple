@@ -8,12 +8,15 @@ use std::path::{Path, PathBuf};
 
 use rustapple_mac::clock::SETTINGS;
 
-/// Names a different file, for example for tests.
-const FILE_VARIABLE: &str = "RUSTAPPLE_MACINTOSH_SETTINGS";
+use crate::profile::Computer;
+
+/// Names a different folder, for example for tests.
+const FOLDER_VARIABLE: &str = "RUSTAPPLE_MACINTOSH_SETTINGS";
 
 /// The settings as they are in the file (REQ-MAC-006).
 ///
-/// All profiles share them, as if they used the same computer.
+/// All profiles with the same model share them, as if they used the same
+/// computer.
 #[derive(Debug, Clone)]
 pub struct ParameterMemory {
     file: Option<PathBuf>,
@@ -21,15 +24,17 @@ pub struct ParameterMemory {
 }
 
 impl ParameterMemory {
-    /// Uses the file among the user's settings (REQ-MAC-006).
-    pub fn open() -> Self {
-        let file = match env::var_os(FILE_VARIABLE) {
-            Some(file) => Some(PathBuf::from(file)),
-            None => {
-                dirs::config_dir().map(|dir| dir.join("rustapple-ii").join("macplus-settings.bin"))
-            }
+    /// Uses the file for a model among the user's settings (REQ-MAC-006).
+    pub fn open(computer: Computer) -> Self {
+        let folder = match env::var_os(FOLDER_VARIABLE) {
+            Some(folder) => Some(PathBuf::from(folder)),
+            None => dirs::config_dir().map(|dir| dir.join("rustapple-ii")),
         };
-        Self::at(file.as_deref())
+        let name = match computer {
+            Computer::MacintoshIici => "maciici-settings.bin",
+            _ => "macplus-settings.bin",
+        };
+        Self::at(folder.map(|folder| folder.join(name)).as_deref())
     }
 
     /// Uses a given file. If it does not exist or is damaged, the settings are

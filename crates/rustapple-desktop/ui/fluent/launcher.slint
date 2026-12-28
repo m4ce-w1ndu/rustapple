@@ -252,12 +252,11 @@ export component Launcher inherits Rectangle {
                         SettingRow {
                             icon: @image-url("../icons/monitor.svg");
                             title: "Computer";
-                            note: LauncherState.macintosh ? "Black and white, with a mouse. Runs System 7 and older."
-                                : "The II Plus and the IIe, with BASIC built in.";
+                            note: LauncherState.computer-note;
 
                             Segments {
                                 choices: LauncherState.computers;
-                                current: LauncherState.macintosh ? 1 : 0;
+                                current: LauncherState.computer;
                                 selected(index) => { LauncherState.select-computer(index); }
                             }
                         }

@@ -2,7 +2,7 @@
 
 # RustApple
 
-RustApple brings classic Apple computers back in Rust. Its first part, RustApple II, is ready to use and described below. A second part for Macintosh computers with a 68k processor is being written. With a ROM of your own, a Macintosh Plus starts System 7.5.5 and older from floppy disks with 400 or 800 KB and from images of SCSI hard disks, with or without a driver of their own.
+RustApple brings classic Apple computers back in Rust. Its first part, RustApple II, is ready to use and described below. A second part for Macintosh computers with a 68k processor is being written. With a ROM of your own, a Macintosh Plus or a Macintosh IIci with 256 colours starts System 7.5.5 and older from floppy disks with 400 or 800 KB and from images of SCSI hard disks, with or without a driver of their own.
 
 RustApple II is an Apple II emulator written in Rust, with a user interface made in Slint. It targets Linux, Windows and macOS, and is laid out so that iOS and Android can follow.
 

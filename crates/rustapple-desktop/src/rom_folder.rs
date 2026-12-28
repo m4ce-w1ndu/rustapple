@@ -15,6 +15,9 @@ pub const DISK_ROM: &str = "disk2.rom";
 /// Name of the Macintosh Plus ROM in the folder.
 pub const MACINTOSH_ROM: &str = "macplus.rom";
 
+/// Name of the Macintosh IIci ROM in the folder.
+pub const IICI_ROM: &str = "maciici.rom";
+
 /// Returns the folder where the user keeps ROM files (REQ-UI-010).
 ///
 /// This is `rustapple-ii/roms` in the place that the operating system sets

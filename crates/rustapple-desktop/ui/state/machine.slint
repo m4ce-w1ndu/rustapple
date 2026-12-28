@@ -26,6 +26,9 @@ export global MachineState {
 
     // Whether the machine is a Macintosh and not an Apple II (REQ-UI-020).
     in property <bool> macintosh;
+    // The size of the picture of a Macintosh in its own pixels.
+    in property <int> picture-width: 512;
+    in property <int> picture-height: 342;
 
     // The state of the machine (REQ-UI-003, REQ-UI-005).
     in property <bool> running;

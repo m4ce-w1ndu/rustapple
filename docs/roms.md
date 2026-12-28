@@ -32,6 +32,7 @@ rustapple-ii/roms/
     system.rom    12K or 16K system ROM
     disk2.rom     256 byte Disk II boot ROM, optional
     macplus.rom   128K ROM of a Macintosh Plus
+    maciici.rom   512K ROM of a Macintosh IIci
 ```
 
 The folder is inside `~/.config` on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows. The program does not create it. To use another folder, set the environment variable `RUSTAPPLE_ROM_DIR` to its path, which then takes the place of the whole path above.

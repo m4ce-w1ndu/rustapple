@@ -21,7 +21,7 @@ flowchart TD
 
 `rustapple-core` is the Apple II itself. It holds the processor, memory, soft switches, keyboard latch, speaker, drives and framebuffer. It also holds the tools that look into the machine: the description of the instruction set, the disassembler, the assembler, the debugger and the names of the memory regions. It uses only the Rust standard library and has no access to files, clocks, windows or sound devices (REQ-PLAT-001). Everything it needs arrives as an argument, which makes a run repeatable and easy to test.
 
-`rustapple-mac` is the Macintosh with a 68k processor, which begins with the Macintosh Plus. It follows the same rules as `rustapple-core` and shares no code with it, because the two families have hardly anything in common. In the desktop program, `Macintosh` in `macintosh.rs` is to it what `Emulator` is to the Apple II core, and the session has one or the other (REQ-UI-020).
+`rustapple-mac` is the Macintosh with a 68k processor, with the Macintosh Plus and the Macintosh IIci. It follows the same rules as `rustapple-core` and shares no code with it, because the two families have hardly anything in common. In the desktop program, `Macintosh` in `macintosh.rs` is to it what `Emulator` is to the Apple II core, and the session has one or the other (REQ-UI-020).
 
 `rustapple-desktop` is the program the user starts. It owns the Slint window and the launcher, keeps the profiles, decides when to run the next frame, translates key presses, and reports faults. It also owns the file dialogs and the sound device.
 
@@ -60,6 +60,10 @@ flowchart TD
 The floppy disk controller is in three layers. `Iwm` has the switches that programs see and the drives behind them. `Floppy` knows the sectors and the image file. The module `gcr` turns sectors into the bytes that pass the head and back. After writing, all undamaged sectors of the track go back to the image (REQ-MAC-012).
 
 `Scsi` contains the controller and the disks on its bus. The program moves the signals of the bus one by one, so the disk follows them as a small state machine: it is selected, takes a command, moves data, and reports the result (REQ-MAC-013).
+
+`Iici` is the second machine. It has the same processor type as the 68030, whose `Cpu` translates addresses in `paging.rs` before they reach the bus, and it shares the interface adapter, the clock, the serial ports and the disk controllers with the Macintosh Plus. `Adb` replaces the keyboard and the mouse, `SoundChip` replaces the sound buffer, and `VideoController` collects the interrupts and says how many bits a pixel has. The picture lies at the start of the first bank of memory, and `Palette` gives it its colours. An address where no device answers makes `take_fault` return true, which the processor turns into an exception. The ROM finds empty slots that way (REQ-MAC-018).
+
+Some programs measure time by reading the interface adapter, whose clock is much slower than the processor. Each such access therefore costs additional cycles, without which the start chime would be too short (REQ-MAC-018, REQ-MAC-020).
 
 The ROM ignores a hard disk without a driver. For images that hold only a file system, the `volume` module therefore puts a few blocks in front, among them a driver written for this project in `driver/driver.s`. These blocks exist only in memory and are never saved (REQ-MAC-014).
 

@@ -8,10 +8,7 @@ use std::path::{Path, PathBuf};
 use rustapple_core::memory::MemorySize;
 use rustapple_core::rom::Model;
 use rustapple_core::slots::{CardKind, SLOT_COUNT, SlotLayout};
-use rustapple_mac::bus::MemorySize as MacMemorySize;
 use serde::{Deserialize, Serialize};
-
-use crate::macintosh::MEMORY_SIZES;
 
 /// Names a different profile folder.
 const FOLDER_VARIABLE: &str = "RUSTAPPLE_PROFILE_DIR";
@@ -25,17 +22,35 @@ pub enum Computer {
     AppleIi,
     /// A Macintosh Plus.
     MacintoshPlus,
+    /// A Macintosh IIci.
+    MacintoshIici,
 }
 
 impl Computer {
     /// All computers in the order in which they are offered (REQ-UI-020).
-    pub const ALL: [Self; 2] = [Self::AppleIi, Self::MacintoshPlus];
+    pub const ALL: [Self; 3] = [Self::AppleIi, Self::MacintoshPlus, Self::MacintoshIici];
 
     /// Returns the name of a new profile (REQ-UI-020).
     pub fn usual_name(self) -> &'static str {
         match self {
             Self::AppleIi => "RustApple BASIC",
             Self::MacintoshPlus => "Macintosh Plus",
+            Self::MacintoshIici => "Macintosh IIci",
+        }
+    }
+
+    /// Says whether it is any Macintosh (REQ-UI-020).
+    pub fn is_macintosh(self) -> bool {
+        self != Self::AppleIi
+    }
+
+    /// Returns the sizes of memory in megabytes that a Macintosh can have
+    /// (REQ-MAC-004, REQ-MAC-018).
+    pub fn megabytes(self) -> &'static [usize] {
+        match self {
+            Self::AppleIi => &[],
+            Self::MacintoshPlus => &[1, 2, 4],
+            Self::MacintoshIici => &[2, 8, 32, 128],
         }
     }
 }
@@ -127,10 +142,14 @@ pub struct Profile {
     pub volumes: [PathBuf; 2],
     /// What to do when a program writes to a disk.
     pub disk_changes: DiskChanges,
-    /// The ROM of the Macintosh.
+    /// The ROM of the Macintosh Plus.
     pub macintosh_rom: PathBuf,
-    /// Size of the Macintosh's memory in megabytes.
+    /// Size of the Macintosh Plus's memory in megabytes.
     pub macintosh_memory: usize,
+    /// The ROM of the Macintosh IIci.
+    pub iici_rom: PathBuf,
+    /// Size of the Macintosh IIci's memory in megabytes.
+    pub iici_memory: usize,
     /// The disks in the two floppy drives of the Macintosh.
     pub macintosh_floppies: [PathBuf; 2],
     /// The two hard disks of the Macintosh.
@@ -156,6 +175,8 @@ impl Default for Profile {
             disk_changes: DiskChanges::default(),
             macintosh_rom: PathBuf::new(),
             macintosh_memory: 4,
+            iici_rom: PathBuf::new(),
+            iici_memory: 8,
             macintosh_floppies: Default::default(),
             macintosh_disks: Default::default(),
         }
@@ -173,13 +194,40 @@ impl Profile {
             .unwrap_or(MemorySize::usual(model))
     }
 
-    /// Returns the memory size of the Macintosh, or its largest one if the file
-    /// contains nonsense (REQ-MAC-004, REQ-UI-020).
-    pub fn macintosh_memory(&self) -> MacMemorySize {
-        MEMORY_SIZES
-            .into_iter()
-            .find(|size| size.bytes() == self.macintosh_memory << 20)
-            .unwrap_or_default()
+    /// Returns the megabytes of the chosen Macintosh, or its usual ones if the
+    /// file contains nonsense (REQ-MAC-004, REQ-MAC-018, REQ-UI-020).
+    pub fn macintosh_memory(&self) -> usize {
+        let (chosen, usual) = match self.computer {
+            Computer::MacintoshIici => (self.iici_memory, 8),
+            _ => (self.macintosh_memory, 4),
+        };
+        let is_possible = self.computer.megabytes().contains(&chosen);
+        if is_possible { chosen } else { usual }
+    }
+
+    /// Changes the memory of the chosen Macintosh (REQ-MAC-004, REQ-MAC-018,
+    /// REQ-UI-020).
+    pub fn set_macintosh_memory(&mut self, megabytes: usize) {
+        *match self.computer {
+            Computer::MacintoshIici => &mut self.iici_memory,
+            _ => &mut self.macintosh_memory,
+        } = megabytes;
+    }
+
+    /// Returns the ROM file of the chosen Macintosh (REQ-UI-020).
+    pub fn macintosh_rom(&self) -> &PathBuf {
+        match self.computer {
+            Computer::MacintoshIici => &self.iici_rom,
+            _ => &self.macintosh_rom,
+        }
+    }
+
+    /// Returns the ROM file of the chosen Macintosh for changes (REQ-UI-020).
+    pub fn macintosh_rom_mut(&mut self) -> &mut PathBuf {
+        match self.computer {
+            Computer::MacintoshIici => &mut self.iici_rom,
+            _ => &mut self.macintosh_rom,
+        }
     }
 
     /// Returns the cards in their slots (REQ-CORE-016, REQ-UI-013).
@@ -354,6 +402,9 @@ mod tests {
         assert_eq!(profile.start, StartChoice::Basic);
         // Files from before the Macintosh do not name a computer.
         assert_eq!(profile.computer, Computer::AppleIi);
-        assert_eq!(profile.macintosh_memory(), MacMemorySize::Four);
+        assert_eq!(profile.macintosh_memory(), 4);
+        let profile: Profile =
+            toml::from_str("computer = \"macintosh-iici\"\niici_memory = 32").unwrap();
+        assert_eq!(profile.macintosh_memory(), 32);
     }
 }

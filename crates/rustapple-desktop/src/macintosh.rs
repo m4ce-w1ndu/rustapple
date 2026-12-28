@@ -1,4 +1,4 @@
-//! The Macintosh together with its run state, independent of the window.
+//! A Macintosh of any model together with its run state, independent of the window.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -8,28 +8,25 @@ use std::time::Duration;
 
 use chrono::Local;
 use rustapple_core::host::AudioOutput;
+use rustapple_mac::adb::Adb;
 use rustapple_mac::bus::MemorySize;
-use rustapple_mac::clock::SETTINGS;
+use rustapple_mac::clock::{Clock, SETTINGS};
 use rustapple_mac::cpu::Activity;
 use rustapple_mac::floppy::Floppy;
+use rustapple_mac::iici::{self, Iici, IiciConfig};
+use rustapple_mac::iwm::Iwm;
 use rustapple_mac::keyboard::Keyboard;
 use rustapple_mac::machine::{Machine, MachineConfig};
-use rustapple_mac::rom::{ROM_SIZE, Rom};
-use rustapple_mac::scsi::HardDisk;
-use rustapple_mac::video::{CYCLES_PER_LINE, CYCLES_PER_SECOND, LINES_PER_FRAME};
+use rustapple_mac::rom::{IICI_ROM_SIZE, ROM_SIZE, Rom};
+use rustapple_mac::scsi::{HardDisk, Scsi};
+use rustapple_mac::video::{self, CYCLES_PER_LINE, CYCLES_PER_SECOND, LINES_PER_FRAME};
 use rustapple_mac::volume;
 use slint::platform::Key;
 
 use crate::disks::{DiskHost, DiskStatus, FLOPPY_DRIVES};
 use crate::display::FrameImage;
 use crate::launch::file_name;
-
-/// Processor cycles in one picture.
-const CYCLES_PER_FRAME: u32 = CYCLES_PER_LINE * LINES_PER_FRAME;
-
-/// Real time taken by one picture, about 16.6 milliseconds.
-pub const FRAME_TIME: Duration =
-    Duration::from_nanos(CYCLES_PER_FRAME as u64 * 1_000_000_000 / CYCLES_PER_SECOND as u64);
+use crate::profile::Computer;
 
 /// Seconds from the start of 1904, where the Macintosh begins to count, to the
 /// start of 1970.
@@ -41,30 +38,45 @@ const SECONDS_TO_1970: i64 = 2_082_844_800;
 /// unnoticed.
 const BUTTON_FRAMES: u32 = 4;
 
-/// The memory sizes in the order in which they are offered (REQ-MAC-004).
-pub const MEMORY_SIZES: [MemorySize; 3] = [MemorySize::One, MemorySize::Two, MemorySize::Four];
-
 /// The number of the Shift key on the Macintosh.
 const SHIFT: u8 = 0x38;
 
-/// Reads the ROM of a Macintosh Plus (REQ-MAC-003, REQ-UI-020).
+/// A checked ROM together with the computer that it belongs to (REQ-MAC-003,
+/// REQ-UI-020).
+#[derive(Debug, Clone)]
+pub struct MacRom {
+    /// The computer, which is never an Apple II.
+    pub computer: Computer,
+    rom: Rom,
+}
+
+/// Reads the ROM of a Macintosh. Its size tells the model (REQ-MAC-003,
+/// REQ-MAC-018, REQ-UI-020).
 ///
 /// # Errors
 ///
 /// Returns an explanation if the file cannot be used.
-pub fn read_rom(path: &Path) -> Result<Rom, String> {
+pub fn read_rom(path: &Path) -> Result<MacRom, String> {
     let explain = |problem: String| format!("Cannot use {}: {problem}.", file_name(path));
     let size = fs::metadata(path)
         .map_err(|error| explain(format!("it could not be read ({error})")))?
         .len();
-    if size != ROM_SIZE as u64 {
+    let is_plus = size == ROM_SIZE as u64;
+    if !is_plus && size != IICI_ROM_SIZE as u64 {
         return Err(explain(format!(
-            "a Macintosh Plus ROM has {ROM_SIZE} bytes, not {size}"
+            "a ROM has {ROM_SIZE} bytes for the Macintosh Plus or {IICI_ROM_SIZE} for \
+             the Macintosh IIci, not {size}"
         )));
     }
     let data =
         fs::read(path).map_err(|error| explain(format!("it could not be read ({error})")))?;
-    Rom::from_image(data).map_err(|error| explain(error.to_string()))
+    let (computer, rom) = if is_plus {
+        (Computer::MacintoshPlus, Rom::from_image(data))
+    } else {
+        (Computer::MacintoshIici, Rom::iici_from_image(data))
+    };
+    let rom = rom.map_err(|error| explain(error.to_string()))?;
+    Ok(MacRom { computer, rom })
 }
 
 /// The largest hard disk that fits in memory without trouble. The file system of
@@ -127,13 +139,175 @@ fn mac_time() -> u32 {
     (now.timestamp() + i64::from(now.offset().local_minus_utc()) + SECONDS_TO_1970) as u32
 }
 
+/// The emulated machine, with what the models have in common (REQ-UI-020).
+#[derive(Debug)]
+enum Hardware {
+    Plus(Box<Machine>),
+    Iici(Box<Iici>),
+}
+
+impl Hardware {
+    /// Turns a machine on (REQ-MAC-004, REQ-MAC-018).
+    ///
+    /// A size that the model cannot have becomes its usual one.
+    fn new(rom: MacRom, megabytes: usize, sample_rate: u32) -> Self {
+        let seconds = mac_time();
+        if rom.computer == Computer::MacintoshIici {
+            let config = IiciConfig {
+                megabytes,
+                sample_rate,
+                seconds,
+            };
+            return Self::Iici(Box::new(Iici::new(config, rom.rom)));
+        }
+        let config = MachineConfig {
+            memory: match megabytes {
+                1 => MemorySize::One,
+                2 => MemorySize::Two,
+                _ => MemorySize::Four,
+            },
+            sample_rate,
+            seconds,
+        };
+        Self::Plus(Box::new(Machine::new(config, rom.rom)))
+    }
+
+    /// Returns the clock with the settings (REQ-MAC-006).
+    fn clock(&self) -> &Clock {
+        match self {
+            Self::Plus(machine) => &machine.bus.clock,
+            Self::Iici(machine) => &machine.bus.clock,
+        }
+    }
+
+    /// Returns the clock for changes (REQ-MAC-006).
+    fn clock_mut(&mut self) -> &mut Clock {
+        match self {
+            Self::Plus(machine) => &mut machine.bus.clock,
+            Self::Iici(machine) => &mut machine.bus.clock,
+        }
+    }
+
+    /// Returns the floppy disk controller (REQ-MAC-012).
+    fn floppies(&self) -> &Iwm {
+        match self {
+            Self::Plus(machine) => &machine.bus.iwm,
+            Self::Iici(machine) => &machine.bus.iwm,
+        }
+    }
+
+    /// Returns the floppy disk controller for changes (REQ-MAC-012).
+    fn floppies_mut(&mut self) -> &mut Iwm {
+        match self {
+            Self::Plus(machine) => &mut machine.bus.iwm,
+            Self::Iici(machine) => &mut machine.bus.iwm,
+        }
+    }
+
+    /// Returns the SCSI port (REQ-MAC-013).
+    fn scsi_mut(&mut self) -> &mut Scsi {
+        match self {
+            Self::Plus(machine) => &mut machine.bus.scsi,
+            Self::Iici(machine) => &mut machine.bus.scsi,
+        }
+    }
+
+    /// Returns what takes the keys (REQ-MAC-008, REQ-MAC-019).
+    fn keyboard(&mut self) -> &mut dyn KeyInput {
+        match self {
+            Self::Plus(machine) => &mut machine.bus.keyboard,
+            Self::Iici(machine) => &mut machine.bus.adb,
+        }
+    }
+
+    /// Presses or releases the mouse button (REQ-MAC-009, REQ-MAC-019).
+    fn change_button(&mut self, is_pressed: bool) {
+        match self {
+            Self::Plus(machine) => machine.bus.mouse.is_pressed = is_pressed,
+            Self::Iici(machine) => machine.bus.adb.change_button(is_pressed),
+        }
+    }
+
+    /// Tries to move the pointer (REQ-MAC-009).
+    fn point_at(&mut self, x: u16, y: u16) -> bool {
+        match self {
+            Self::Plus(machine) => machine.bus.point_at(x, y),
+            Self::Iici(machine) => machine.point_at(x, y),
+        }
+    }
+
+    /// Returns what the processor is doing (REQ-MAC-002).
+    fn activity(&self) -> Activity {
+        match self {
+            Self::Plus(machine) => machine.cpu.activity(),
+            Self::Iici(machine) => machine.cpu.activity(),
+        }
+    }
+
+    /// Presses the reset button (REQ-MAC-002).
+    fn reset(&mut self) {
+        match self {
+            Self::Plus(machine) => machine.reset(),
+            Self::Iici(machine) => machine.reset(),
+        }
+    }
+
+    /// Returns the processor cycles in a picture and in a second
+    /// (REQ-UI-005, REQ-UI-007).
+    fn cycles(&self) -> (u32, u32) {
+        match self {
+            Self::Plus(_) => (CYCLES_PER_LINE * LINES_PER_FRAME, CYCLES_PER_SECOND),
+            Self::Iici(_) => (iici::CYCLES_PER_PICTURE, iici::CYCLES_PER_SECOND),
+        }
+    }
+
+    /// Makes one picture and its sound (REQ-MAC-007, REQ-MAC-011,
+    /// REQ-MAC-018, REQ-MAC-020).
+    fn run_frame(&mut self, video: &mut FrameImage, audio: &mut impl AudioOutput) {
+        match self {
+            Self::Plus(machine) => {
+                machine.run_frame();
+                video.show_macintosh(&machine.frame().to_rgba(), video::WIDTH, video::HEIGHT);
+                audio.queue_samples(&machine.sound.take_samples());
+            }
+            Self::Iici(machine) => {
+                machine.run_frame();
+                let picture = machine.picture();
+                video.show_macintosh(&picture.rgba, picture.width, picture.height);
+                audio.queue_samples(&machine.bus.sound.take_samples());
+            }
+        }
+    }
+}
+
+/// A keyboard that can be told about keys (REQ-MAC-008, REQ-MAC-019).
+trait KeyInput {
+    /// Presses or releases a key by its number (REQ-MAC-008).
+    fn change_key(&mut self, code: u8, is_down: bool);
+}
+
+impl KeyInput for Keyboard {
+    /// Tells the keyboard of the Macintosh Plus (REQ-MAC-008).
+    fn change_key(&mut self, code: u8, is_down: bool) {
+        self.change_key(code, is_down);
+    }
+}
+
+impl KeyInput for Adb {
+    /// Tells the keyboard on the bus (REQ-MAC-019).
+    fn change_key(&mut self, code: u8, is_down: bool) {
+        self.change_key(code, is_down);
+    }
+}
+
 /// A Macintosh that can be run, paused and reset (REQ-UI-020).
 #[derive(Debug)]
 pub struct Macintosh {
-    machine: Machine,
+    machine: Hardware,
     /// Kept for when the machine is switched on again.
-    rom: Rom,
-    config: MachineConfig,
+    rom: MacRom,
+    megabytes: usize,
+    sample_rate: u32,
     is_running: bool,
     /// Pictures since the machine was turned on.
     frames: u64,
@@ -147,17 +321,13 @@ pub struct Macintosh {
 }
 
 impl Macintosh {
-    /// Creates a running machine (REQ-MAC-004, REQ-UI-020).
-    pub fn new(memory: MemorySize, sample_rate: u32, rom: Rom) -> Self {
-        let config = MachineConfig {
-            memory,
-            sample_rate,
-            seconds: mac_time(),
-        };
+    /// Creates a running machine (REQ-MAC-004, REQ-MAC-018, REQ-UI-020).
+    pub fn new(megabytes: usize, sample_rate: u32, rom: MacRom) -> Self {
         Self {
-            machine: Machine::new(config, rom.clone()),
+            machine: Hardware::new(rom.clone(), megabytes, sample_rate),
             rom,
-            config,
+            megabytes,
+            sample_rate,
             is_running: true,
             frames: 0,
             keys: HeldKeys::default(),
@@ -167,25 +337,39 @@ impl Macintosh {
         }
     }
 
+    /// Returns the model (REQ-UI-005, REQ-UI-020).
+    pub fn computer(&self) -> Computer {
+        self.rom.computer
+    }
+
+    /// Returns the real time taken by one picture (REQ-UI-007).
+    pub fn frame_time(&self) -> Duration {
+        let (picture, second) = self.machine.cycles();
+        Duration::from_nanos(u64::from(picture) * 1_000_000_000 / u64::from(second))
+    }
+
+    /// Returns the width and height of the picture (REQ-MAC-007, REQ-MAC-018).
+    pub fn picture_size(&self) -> (usize, usize) {
+        match self.machine {
+            Hardware::Plus(_) => (video::WIDTH, video::HEIGHT),
+            Hardware::Iici(_) => (iici::WIDTH, iici::HEIGHT),
+        }
+    }
+
     /// Returns the settings that the battery keeps (REQ-MAC-006).
     pub fn settings(&self) -> &[u8; SETTINGS] {
-        &self.machine.bus.clock.memory
+        &self.machine.clock().memory
     }
 
     /// Replaces the settings, which the system reads when it starts
     /// (REQ-MAC-006).
     pub fn set_settings(&mut self, settings: [u8; SETTINGS]) {
-        self.machine.bus.clock.memory = settings;
-    }
-
-    /// Returns the machine itself (REQ-MAINT-002).
-    pub fn machine(&self) -> &Machine {
-        &self.machine
+        self.machine.clock_mut().memory = settings;
     }
 
     /// Returns the size of the memory in megabytes (REQ-UI-005).
     pub fn megabytes(&self) -> usize {
-        self.config.memory.bytes() >> 20
+        self.megabytes
     }
 
     /// Says whether time passes for the machine (REQ-UI-003).
@@ -196,12 +380,12 @@ impl Macintosh {
     /// Says whether the processor has given up after a second error
     /// (REQ-MAC-002, REQ-UI-005).
     pub fn is_halted(&self) -> bool {
-        self.machine.cpu.activity() == Activity::Halted
+        self.machine.activity() == Activity::Halted
     }
 
     /// Returns the cycles since the machine was turned on (REQ-UI-005).
     pub fn cycles(&self) -> u64 {
-        self.frames * u64::from(CYCLES_PER_FRAME)
+        self.frames * u64::from(self.machine.cycles().0)
     }
 
     /// Switches between running and paused (REQ-UI-003).
@@ -222,25 +406,21 @@ impl Macintosh {
     /// The settings have a battery and stay as they are.
     pub fn restart(&mut self) {
         let settings = *self.settings();
-        let disks = std::mem::take(&mut self.machine.bus.scsi.disks);
+        let disks = std::mem::take(&mut self.machine.scsi_mut().disks);
         let floppies = [0, 1].map(|drive| self.take_floppy(drive));
-        *self = Self::new(
-            self.config.memory,
-            self.config.sample_rate,
-            self.rom.clone(),
-        );
+        *self = Self::new(self.megabytes, self.sample_rate, self.rom.clone());
         self.set_settings(settings);
-        self.machine.bus.scsi.disks = disks;
+        self.machine.scsi_mut().disks = disks;
         for (drive, floppy) in floppies.into_iter().enumerate() {
             if let Some(floppy) = floppy {
-                self.machine.bus.iwm.drives[drive].insert(floppy);
+                self.machine.floppies_mut().drives[drive].insert(floppy);
             }
         }
     }
 
     /// Takes a floppy disk out, wherever it is (REQ-MAC-012).
     fn take_floppy(&mut self, drive: usize) -> Option<Floppy> {
-        let drive = &mut self.machine.bus.iwm.drives[drive];
+        let drive = &mut self.machine.floppies_mut().drives[drive];
         drive.eject();
         drive.take_ejected()
     }
@@ -255,24 +435,25 @@ impl Macintosh {
     /// Returns an explanation if the drive has a disk. The Macintosh does not
     /// expect a disk to vanish, so only its own programs can eject it.
     pub fn insert(&mut self, disk: MacDisk, unit: usize) -> Result<usize, String> {
-        let bus = &mut self.machine.bus;
         match disk {
             MacDisk::Floppy(floppy) => {
-                if bus.iwm.drives[unit].disk().is_some() {
+                let drive = &mut self.machine.floppies_mut().drives[unit];
+                if drive.disk().is_some() {
                     return Err("Eject the disk in the Macintosh first, for example by \
                          dragging it to the Trash."
                         .to_owned());
                 }
-                bus.iwm.drives[unit].insert(floppy);
+                drive.insert(floppy);
                 Ok(unit)
             }
             MacDisk::HardDisk(disk) => {
-                if bus.scsi.disks[unit].is_some() {
+                let place = &mut self.machine.scsi_mut().disks[unit];
+                if place.is_some() {
                     return Err("Another hard disk is connected there. Change it in the \
                          launcher."
                         .to_owned());
                 }
-                bus.scsi.disks[unit] = Some(disk);
+                *place = Some(disk);
                 Ok(FLOPPY_DRIVES + unit)
             }
         }
@@ -283,7 +464,7 @@ impl Macintosh {
     /// The disk stays available for saving until [`Macintosh::remove_ejected`]
     /// or [`Macintosh::put_back`] is called.
     pub fn ejected_drive(&mut self) -> Option<usize> {
-        let drives = &mut self.machine.bus.iwm.drives;
+        let drives = &mut self.machine.floppies_mut().drives;
         drives
             .iter_mut()
             .position(|drive| drive.ejected_mut().is_some())
@@ -291,12 +472,12 @@ impl Macintosh {
 
     /// Forgets an ejected disk (REQ-MAC-012).
     pub fn remove_ejected(&mut self, drive: usize) {
-        self.machine.bus.iwm.drives[drive].take_ejected();
+        self.machine.floppies_mut().drives[drive].take_ejected();
     }
 
     /// Puts an ejected disk back into its drive (REQ-DISK-004, REQ-MAC-012).
     pub fn put_back(&mut self, drive: usize) {
-        let drive = &mut self.machine.bus.iwm.drives[drive];
+        let drive = &mut self.machine.floppies_mut().drives[drive];
         if let Some(disk) = drive.take_ejected() {
             drive.insert(disk);
         }
@@ -305,7 +486,7 @@ impl Macintosh {
     /// Returns a floppy disk that is in a drive or was just ejected
     /// (REQ-DISK-004, REQ-MAC-012).
     fn floppy_mut(&mut self, drive: usize) -> Option<&mut Floppy> {
-        let drive = &mut self.machine.bus.iwm.drives[drive];
+        let drive = &mut self.machine.floppies_mut().drives[drive];
         if drive.disk().is_some() {
             drive.disk_mut()
         } else {
@@ -315,7 +496,7 @@ impl Macintosh {
 
     /// Returns a hard disk (REQ-DISK-004, REQ-MAC-013).
     fn hard_disk_mut(&mut self, unit: usize) -> Option<&mut HardDisk> {
-        self.machine.bus.scsi.disks[unit].as_mut()
+        self.machine.scsi_mut().disks[unit].as_mut()
     }
 
     /// Returns the two marks of a disk (REQ-DISK-004).
@@ -337,7 +518,7 @@ impl Macintosh {
             return;
         }
         if let Some((x, y)) = self.pointer
-            && self.machine.bus.point_at(x, y)
+            && self.machine.point_at(x, y)
         {
             self.pointer = None;
         }
@@ -348,13 +529,11 @@ impl Macintosh {
             && self.pointer.is_none()
             && let Some(is_pressed) = self.button.pop_front()
         {
-            self.machine.bus.mouse.is_pressed = is_pressed;
+            self.machine.change_button(is_pressed);
             self.button_wait = BUTTON_FRAMES;
         }
-        self.machine.run_frame();
+        self.machine.run_frame(video, audio);
         self.frames += 1;
-        video.show_macintosh(self.machine.frame());
-        audio.queue_samples(&self.machine.sound.take_samples());
     }
 
     /// Moves the pointer to a pixel of the screen (REQ-MAC-009).
@@ -377,11 +556,10 @@ impl Macintosh {
     /// Passes a key press or release to the machine and says whether the
     /// Macintosh has the key (REQ-MAC-008).
     pub fn change_key(&mut self, text: &str, is_down: bool) -> bool {
-        let keyboard = &mut self.machine.bus.keyboard;
         if !is_down {
-            self.keys.release(text, keyboard)
+            self.keys.release(text, self.machine.keyboard())
         } else if self.is_running() {
-            self.keys.press(text, &mut self.machine.bus.keyboard)
+            self.keys.press(text, self.machine.keyboard())
         } else {
             false
         }
@@ -390,7 +568,7 @@ impl Macintosh {
     /// Lets go of all keys and the mouse button, because the window will not
     /// hear of their release (REQ-MAC-008, REQ-MAC-009).
     pub fn release_all(&mut self) {
-        self.keys.release_all(&mut self.machine.bus.keyboard);
+        self.keys.release_all(self.machine.keyboard());
         self.button.push_back(false);
     }
 }
@@ -442,7 +620,7 @@ impl DiskHost for Macintosh {
 
     /// Returns the drive that is turning (REQ-DISK-004, REQ-UI-005).
     fn active_drive(&self) -> Option<usize> {
-        let drives = &self.machine.bus.iwm.drives;
+        let drives = &self.machine.floppies().drives;
         drives.iter().position(|drive| drive.is_turning())
     }
 }
@@ -459,7 +637,7 @@ impl HeldKeys {
     /// Macintosh gets the keys that give the same character on a US keyboard.
     /// If Shift has to be different for that, it changes just for the moment of
     /// the key press, which is when the system looks at it.
-    fn press(&mut self, text: &str, keyboard: &mut Keyboard) -> bool {
+    fn press(&mut self, text: &str, keyboard: &mut dyn KeyInput) -> bool {
         let Some((code, needs_shift)) = locate(text) else {
             return false;
         };
@@ -485,7 +663,7 @@ impl HeldKeys {
     /// If Shift was released first, the host may report another character than
     /// it did for the press. Then it is not known which key is meant, so all
     /// except the modifiers are released.
-    fn release(&mut self, text: &str, keyboard: &mut Keyboard) -> bool {
+    fn release(&mut self, text: &str, keyboard: &mut dyn KeyInput) -> bool {
         let Some((code, _)) = locate(text) else {
             return false;
         };
@@ -501,7 +679,7 @@ impl HeldKeys {
     }
 
     /// Releases every key (REQ-MAC-008).
-    fn release_all(&mut self, keyboard: &mut Keyboard) {
+    fn release_all(&mut self, keyboard: &mut dyn KeyInput) {
         for code in self.0.drain(..) {
             keyboard.change_key(code, false);
         }
@@ -612,15 +790,28 @@ pub(crate) mod tests {
     use super::*;
 
     /// Returns the image of a ROM that only loops, for tests (REQ-MAINT-002).
-    pub(crate) fn looping_rom() -> Vec<u8> {
-        let mut data = vec![0; ROM_SIZE];
-        data[4..10].copy_from_slice(&[0x00, 0x40, 0x00, 0x2A, 0x00, 0x75]);
+    pub(crate) fn looping_rom(computer: Computer) -> Vec<u8> {
+        let (size, start) = match computer {
+            Computer::MacintoshIici => (IICI_ROM_SIZE, [0x40, 0x80, 0x00, 0x2A, 0x06, 0x7C]),
+            _ => (ROM_SIZE, [0x00, 0x40, 0x00, 0x2A, 0x00, 0x75]),
+        };
+        let mut data = vec![0; size];
+        data[4..10].copy_from_slice(&start);
         data[0x2A..0x2C].copy_from_slice(&[0x60, 0xFE]);
         let sum = data[4..].chunks(2).fold(0_u32, |sum, word| {
             sum + (u32::from(word[0]) << 8 | u32::from(word[1]))
         });
         data[..4].copy_from_slice(&sum.to_be_bytes());
         data
+    }
+
+    /// Returns a Macintosh Plus that does nothing (REQ-MAINT-002).
+    fn looping_macintosh() -> Macintosh {
+        let rom = MacRom {
+            computer: Computer::MacintoshPlus,
+            rom: Rom::from_image(looping_rom(Computer::MacintoshPlus)).unwrap(),
+        };
+        Macintosh::new(1, 44_100, rom)
     }
 
     /// Keeps the sound it gets (REQ-MAINT-002).
@@ -652,8 +843,7 @@ pub(crate) mod tests {
     /// paused one stands still (REQ-MAC-007, REQ-MAC-011, REQ-UI-003).
     #[test]
     fn machine_runs_and_pauses() {
-        let rom = Rom::from_image(looping_rom()).unwrap();
-        let mut mac = Macintosh::new(MemorySize::One, 44_100, rom);
+        let mut mac = looping_macintosh();
         let (mut video, mut audio) = (FrameImage::default(), Recorder::default());
         mac.run_frame(&mut video, &mut audio);
         mac.run_frame(&mut video, &mut audio);
@@ -664,9 +854,9 @@ pub(crate) mod tests {
         mac.run_frame(&mut video, &mut audio);
         assert!(video.take().is_none());
         assert!(!mac.change_key("a", true));
-        mac.machine.bus.clock.memory[7] = 9;
+        mac.machine.clock_mut().memory[7] = 9;
         mac.restart();
-        assert_eq!((mac.cycles(), mac.machine.bus.clock.memory[7]), (0, 9));
+        assert_eq!((mac.cycles(), mac.settings()[7]), (0, 9));
         assert!(mac.is_running());
     }
 
@@ -675,8 +865,7 @@ pub(crate) mod tests {
     /// (REQ-DISK-004, REQ-MAC-012, REQ-MAC-013).
     #[test]
     fn disks_are_kept_until_they_are_saved() {
-        let rom = Rom::from_image(looping_rom()).unwrap();
-        let mut mac = Macintosh::new(MemorySize::One, 44_100, rom);
+        let mut mac = looping_macintosh();
         let floppy = || MacDisk::Floppy(Floppy::from_image(vec![1; 819_200]).unwrap());
         assert_eq!(mac.insert(floppy(), 1), Ok(1));
         assert!(mac.insert(floppy(), 1).unwrap_err().contains("Trash"));
@@ -689,12 +878,12 @@ pub(crate) mod tests {
         assert!(mac.disk_status(2).is_protected);
         assert_eq!(mac.ejected_drive(), None);
 
-        mac.machine.bus.iwm.drives[1].eject();
+        mac.machine.floppies_mut().drives[1].eject();
         assert_eq!(mac.ejected_drive(), Some(1));
         assert_eq!(mac.disk_contents(1).unwrap().len(), 819_200);
         mac.put_back(1);
         assert_eq!(mac.ejected_drive(), None);
-        mac.machine.bus.iwm.drives[1].eject();
+        mac.machine.floppies_mut().drives[1].eject();
         mac.remove_ejected(1);
         assert!(mac.disk_contents(1).is_none());
     }
@@ -703,14 +892,16 @@ pub(crate) mod tests {
     /// (REQ-MAC-009).
     #[test]
     fn quick_click_is_seen() {
-        let rom = Rom::from_image(looping_rom()).unwrap();
-        let mut mac = Macintosh::new(MemorySize::One, 44_100, rom);
+        let mut mac = looping_macintosh();
         mac.change_button(true);
         mac.change_button(false);
         let pressed = (0..10)
             .filter(|_| {
                 mac.run_frame(&mut FrameImage::default(), &mut Recorder::default());
-                mac.machine.bus.mouse.is_pressed
+                let Hardware::Plus(machine) = &mac.machine else {
+                    return false;
+                };
+                machine.bus.mouse.is_pressed
             })
             .count();
         assert_eq!(pressed, BUTTON_FRAMES as usize);

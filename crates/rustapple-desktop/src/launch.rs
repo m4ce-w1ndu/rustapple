@@ -13,7 +13,7 @@ use crate::emulator::Emulator;
 use crate::macintosh::{MacDisk, Macintosh, read_disk, read_rom};
 use crate::media::{Media, read_media};
 use crate::profile::{Computer, Profile, StartChoice};
-use crate::rom_folder::{DISK_ROM, MACINTOSH_ROM, SYSTEM_ROM};
+use crate::rom_folder::{DISK_ROM, IICI_ROM, MACINTOSH_ROM, SYSTEM_ROM};
 
 /// A machine that is ready to run, and the files that are in its drives
 /// (REQ-UI-013).
@@ -66,7 +66,11 @@ impl Launch<'_> {
     /// Returns the file with the ROM of the Macintosh, if there is one
     /// (REQ-UI-010, REQ-UI-020).
     pub fn macintosh_rom(&self) -> Option<PathBuf> {
-        self.chosen_or_found(&self.profile.macintosh_rom, MACINTOSH_ROM)
+        let name = match self.profile.computer {
+            Computer::MacintoshIici => IICI_ROM,
+            _ => MACINTOSH_ROM,
+        };
+        self.chosen_or_found(self.profile.macintosh_rom(), name)
     }
 
     /// Returns the chosen file, or else the one in the ROM folder if it exists
@@ -106,9 +110,14 @@ impl Launch<'_> {
     /// quick enough to run after every change.
     pub fn problem(&self) -> Option<String> {
         let profile = self.profile;
-        if profile.computer == Computer::MacintoshPlus {
+        if profile.computer.is_macintosh() {
             let Some(rom) = self.macintosh_rom() else {
-                return Some("Choose the ROM of a Macintosh Plus, a file of 128 KB.".to_owned());
+                let size = match profile.computer {
+                    Computer::MacintoshIici => 512,
+                    _ => 128,
+                };
+                let name = profile.computer.usual_name();
+                return Some(format!("Choose the ROM of a {name}, a file of {size} KB."));
             };
             let pairs = [&profile.macintosh_floppies, &profile.macintosh_disks];
             return missing_file(std::iter::once(&rom).chain(pairs.into_iter().flatten()))
@@ -173,6 +182,13 @@ impl Launch<'_> {
             return Err(problem);
         }
         let rom = read_rom(&self.macintosh_rom().unwrap_or_default())?;
+        if rom.computer != self.profile.computer {
+            return Err(format!(
+                "That is the ROM of a {}. Choose the one of a {}.",
+                rom.computer.usual_name(),
+                self.profile.computer.usual_name()
+            ));
+        }
         let mut machine = Macintosh::new(self.profile.macintosh_memory(), sample_rate, rom);
         let mut disks = Disks::new(self.profile.disk_changes);
         let floppies = self.profile.macintosh_floppies.iter().enumerate();
@@ -334,8 +350,9 @@ fn macintosh_for_files(files: &[PathBuf], mut profile: Profile) -> Result<Profil
     profile.computer = Computer::MacintoshPlus;
     let (mut floppies, mut hard_disks) = (0, 0);
     for path in files {
-        if read_rom(path).is_ok() {
-            profile.macintosh_rom.clone_from(path);
+        if let Ok(rom) = read_rom(path) {
+            profile.computer = rom.computer;
+            profile.macintosh_rom_mut().clone_from(path);
             continue;
         }
         let (list, count) = match read_disk(path)? {
@@ -404,6 +421,7 @@ fn slot_or_first(slot: Option<usize>) -> StartFrom {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::macintosh::tests::looping_rom;
     use crate::profile::ModelChoice;
     use std::fs;
 
@@ -499,7 +517,7 @@ mod tests {
         };
         assert!(start(&profile).unwrap_err().contains("128 KB"));
         let rom = folder.join(MACINTOSH_ROM);
-        fs::write(&rom, crate::macintosh::tests::looping_rom()).unwrap();
+        fs::write(&rom, looping_rom(Computer::MacintoshPlus)).unwrap();
         let Ok(Started::Macintosh(mac, _)) = start(&profile) else {
             panic!("the Macintosh should start");
         };
@@ -521,6 +539,22 @@ mod tests {
         profile.macintosh_disks[0] = folder.join("none");
         assert!(start(&profile).unwrap_err().contains("cannot be found"));
         profile.macintosh_disks[0] = PathBuf::new();
+
+        // The other model needs a ROM of its own.
+        profile.computer = Computer::MacintoshIici;
+        assert!(start(&profile).unwrap_err().contains("512 KB"));
+        profile.iici_rom.clone_from(&from_files.macintosh_rom);
+        assert!(start(&profile).unwrap_err().contains("of a Macintosh Plus"));
+        profile.iici_rom = PathBuf::new();
+        let rom = folder.join(IICI_ROM);
+        fs::write(&rom, looping_rom(Computer::MacintoshIici)).unwrap();
+        let Ok(Started::Macintosh(mac, _)) = start(&profile) else {
+            panic!("the Macintosh IIci should start");
+        };
+        assert_eq!((mac.megabytes(), mac.picture_size()), (8, (640, 480)));
+        assert_eq!(mac.frame_time().as_millis(), 15);
+        assert_eq!(profile_for_files(&[rom]).unwrap().computer, mac.computer());
+        profile.computer = Computer::MacintoshPlus;
 
         profile.macintosh_rom = folder.join("other.bin");
         fs::write(&profile.macintosh_rom, [0; 100]).unwrap();

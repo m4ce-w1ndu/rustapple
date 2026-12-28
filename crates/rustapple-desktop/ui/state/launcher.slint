@@ -36,6 +36,8 @@ export global LauncherState {
     // The computers to choose from, and whether it is a Macintosh
     // (REQ-UI-020).
     in property <[string]> computers;
+    in property <int> computer;
+    in property <string> computer-note;
     in property <bool> macintosh;
 
     // What to start from: 0 for BASIC, 1 for a floppy disk, 2 for a hard disk
