@@ -13,6 +13,7 @@ pub mod bus;
 pub mod cd_drive;
 pub mod clock;
 pub mod cpu;
+pub mod dafb;
 pub mod disk;
 pub mod floppy;
 pub mod gcr;

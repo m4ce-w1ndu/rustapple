@@ -334,6 +334,12 @@ The controller 53C96 shall connect the same disks as the port of the earlier com
 
 Status: implemented for the commands that the ROM and the drivers on disks use.
 
+### REQ-MAC-023: Picture chip of the Quadra computers
+
+The built-in picture shall be drawn from the memory of its own chip, with 640 by 480 pixels and the interrupts that the system waits for.
+
+Status: partial. Pictures with up to 256 colours are drawn. Those with thousands or millions of colours stay black.
+
 ### REQ-MAC-025: CD-ROM drive
 
 Images of data CDs shall be readable through a CD-ROM drive on the SCSI bus, and a machine shall start from them.
