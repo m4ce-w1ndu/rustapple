@@ -338,7 +338,7 @@ Status: implemented for the commands that the ROM and the drivers on disks use.
 
 The built-in picture shall be drawn from the memory of its own chip, with 640 by 480 pixels and the interrupts that the system waits for.
 
-Status: partial. Pictures with up to 256 colours are drawn. Those with thousands or millions of colours stay black.
+Status: implemented for up to 256 colours. The system offers no more with the 1 MB of memory that the picture has here.
 
 ### REQ-MAC-024: Quadra 800
 

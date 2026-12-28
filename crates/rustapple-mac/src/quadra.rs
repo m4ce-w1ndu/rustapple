@@ -679,8 +679,11 @@ impl Quadra {
             return false;
         };
         let screen = u32::from_be_bytes(*screen);
+        // The system keeps an address with 32 bits there, even while programs use
+        // only 24 of them.
+        let is_ours = screen == start || self.cpu.place_of(&mut self.bus, screen) == Some(start);
         // Memory that nobody has prepared yet has zeros there.
-        if screen == 0 || self.cpu.place_of(&mut self.bus, screen) != Some(start) {
+        if screen == 0 || !is_ours {
             return false;
         }
         let ram = &mut self.bus.ram;
