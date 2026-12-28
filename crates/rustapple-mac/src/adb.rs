@@ -21,13 +21,14 @@ mod state {
     pub const IDLE: u8 = 3;
 }
 
-/// Key numbers that the bus uses for the modifiers on the right and the arrows.
-/// The system itself uses others.
+/// Returns the number on the bus for one of the Macintosh Plus. Only the arrows
+/// differ (REQ-MAC-019).
 fn key_on_bus(code: u8) -> u8 {
     match code {
-        0x7B..=0x7E => code - 0x7B + 0x3B,
-        // Control
-        0x3B => 0x36,
+        0x46 => 0x3B,
+        0x42 => 0x3C,
+        0x48 => 0x3D,
+        0x4D => 0x3E,
         code => code,
     }
 }
@@ -103,6 +104,8 @@ pub struct Adb {
     /// Ticks until the current byte is finished, if there is one.
     byte_ticks: Option<u32>,
     question_ticks: u32,
+    /// Whether the program knows of the news but has not reacted yet.
+    is_announced: bool,
 }
 
 impl Default for Adb {
@@ -132,12 +135,13 @@ impl Default for Adb {
             is_calling: false,
             byte_ticks: None,
             question_ticks: 0,
+            is_announced: false,
         }
     }
 }
 
 impl Adb {
-    /// Presses or releases a key by the number that the system uses
+    /// Presses or releases a key by the number that the Macintosh Plus uses
     /// (REQ-MAC-008, REQ-MAC-019).
     pub fn change_key(&mut self, code: u8, is_down: bool) {
         let released = if is_down { 0 } else { 0x80 };
@@ -177,12 +181,18 @@ impl Adb {
         if state == state::IDLE || state == state::COMMAND {
             self.deliver();
         }
+        // The program often sends a question and leaves the bus at once. Then the
+        // answer arrives like any other news.
+        let keeps_answer = self.state == state::COMMAND && state == state::IDLE;
         self.state = state;
+        self.is_announced = false;
         self.question_ticks = 0;
         self.byte_ticks = (state != state::IDLE).then_some(TICKS_PER_BYTE);
         if state == state::IDLE {
             self.is_calling = false;
-            self.answer.clear();
+            if !keeps_answer {
+                self.answer.clear();
+            }
         }
     }
 
@@ -197,7 +207,7 @@ impl Adb {
                 None
             };
         }
-        if self.state != state::IDLE {
+        if self.state != state::IDLE || self.is_announced {
             return None;
         }
         self.question_ticks += ticks;
@@ -206,12 +216,14 @@ impl Adb {
         }
         self.question_ticks = 0;
         // The chip only bothers the program if there is an answer.
-        let has_news = self.has_news();
-        if !has_news || self.is_calling {
-            return None;
+        if self.answer.is_empty() {
+            if !self.has_news() {
+                return None;
+            }
+            self.command = self.question;
+            self.answer = self.talk(self.question);
         }
-        self.command = self.question;
-        self.answer = self.talk(self.question);
+        self.is_announced = true;
         if self.answer.is_empty() {
             // Another device has something, so the program has to ask it.
             self.is_calling = true;
@@ -365,7 +377,7 @@ mod tests {
         let mut adb = Adb::default();
         assert_eq!(ask(&mut adb, 0x2C), []);
         adb.change_key(0x00, true);
-        adb.change_key(0x7B, false);
+        adb.change_key(0x46, false);
         assert_eq!(ask(&mut adb, 0x2C), [0x00, 0xBB]);
         adb.move_by(5, -100);
         adb.change_button(true);
@@ -378,6 +390,20 @@ mod tests {
         assert_eq!(wait(&mut adb, false), Some(Event::Sent(0x80)));
         adb.set_state(state::IDLE);
         assert_eq!(wait(&mut adb, false), None);
+
+        // A question can also be left alone until its answer is announced.
+        adb.change_key(0x01, true);
+        adb.write(0x2C);
+        adb.set_state(state::COMMAND);
+        assert_eq!(wait(&mut adb, true), Some(Event::Taken));
+        adb.set_state(state::IDLE);
+        adb.change_key(0x02, true);
+        assert_eq!(wait(&mut adb, false), Some(Event::Sent(0xFF)));
+        assert_eq!(wait(&mut adb, false), None);
+        adb.set_state(1);
+        assert_eq!(wait(&mut adb, false), Some(Event::Sent(0x01)));
+        adb.set_state(state::IDLE);
+        assert_eq!(ask(&mut adb, 0x2C), [0x02, 0xFF]);
 
         assert_eq!(ask(&mut adb, 0x3F), [0x63, 0x01]);
         adb.write(0x3B);
