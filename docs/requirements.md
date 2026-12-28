@@ -356,7 +356,7 @@ Status: partial. The Quadra 800 has the drive and starts Mac OS 8.1 from its CD.
 
 The user shall be able to create an empty hard disk that a Macintosh can use at once, because Apple's own programs only format disks from Apple. An existing file shall never be erased by this.
 
-Status: partial. The program does not offer this yet.
+Status: implemented with a size of 250 MB.
 
 ## User interface
 

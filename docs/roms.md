@@ -44,6 +44,8 @@ You can also name ROMs on the command line, which skips the launcher, or load an
 
 Choose the computer in the launcher and then the files for its drives. The Macintosh Plus and the Macintosh IIci start from floppy disks with 400 or 800 KB and from hard disks. The Quadra 800 starts from a hard disk or a CD. Its floppy drive does not work yet.
 
+To install Mac OS 8.1, choose the Quadra 800 and the image of the CD, press New beside Hard disk 1 to create an empty disk, and start. Without a system on the hard disk, the ROM looks for one there for about twenty seconds before it uses the CD. The new disk appears on the desktop, ready for the installer.
+
 ## Reaching BASIC
 
 Choose your own ROM in the launcher to go straight to its prompt. The Apple II Plus and both versions of the IIe show the `]` of Applesoft, even if there are cards in the slots. If you start from a disk instead and the drive is empty, it keeps turning, as it does on the real machine. Press Reset to stop it and get the prompt.

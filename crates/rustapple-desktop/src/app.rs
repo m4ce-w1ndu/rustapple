@@ -16,7 +16,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, 
 use crate::audio::Sound;
 use crate::disks::{
     CD_DRIVE, DRIVES, DiskHost, DiskStatus, Disks, FLOPPY_DRIVES, create_blank,
-    create_blank_macintosh, drive_name,
+    create_blank_macintosh, create_hard_disk, drive_name,
 };
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
@@ -25,7 +25,7 @@ use crate::inspector::parse_address;
 use crate::keyboard::{KeyQueue, translate};
 use crate::launch::{Launched, Started, file_name, profile_for_files};
 use crate::launcher::{FileKind, Launcher, show_choices, strings};
-use crate::macintosh::{Macintosh, read_cd, read_disk};
+use crate::macintosh::{Macintosh, mac_time, read_cd, read_disk};
 use crate::media::{Media, read_media};
 use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
@@ -977,6 +977,18 @@ fn connect_launcher(window: &MainWindow, session: &Rc<RefCell<Session>>) {
             }
         }
     });
+    state.on_create_file({
+        let window = window.as_weak();
+        let session = Rc::clone(session);
+        move |index| {
+            let kind = usize::try_from(index)
+                .ok()
+                .and_then(|index| FileKind::ALL.get(index));
+            if let Some(kind) = kind {
+                create_launcher_file(*kind, window.clone(), Rc::clone(&session));
+            }
+        }
+    });
 }
 
 /// Turns an action on an address into a callback that takes text (REQ-UI-016,
@@ -1106,6 +1118,27 @@ fn choose_launcher_file(kind: FileKind, window: Weak<MainWindow>, session: Rc<Re
         if let (Some(file), Some(window)) = (dialog.pick_file().await, window.upgrade()) {
             let mut session = session.borrow_mut();
             session.launcher.set_file(kind, file.path().to_owned());
+            session.launcher.show(&window.global::<LauncherState>());
+        }
+    };
+    // This fails only when no event loop exists, and then there is no window
+    // whose button could have been clicked.
+    slint::spawn_local(task).expect("the event loop should be running");
+}
+
+/// Asks for a name, creates an empty hard disk for the Macintosh and chooses it
+/// in the launcher (REQ-DISK-006, REQ-MAC-026).
+fn create_launcher_file(kind: FileKind, window: Weak<MainWindow>, session: Rc<RefCell<Session>>) {
+    let dialog = AsyncFileDialog::new()
+        .set_title("Create an empty hard disk with 250 MB")
+        .set_file_name("Macintosh HD.hda");
+    let task = async move {
+        if let (Some(file), Some(window)) = (dialog.save_file().await, window.upgrade()) {
+            let mut session = session.borrow_mut();
+            match create_hard_disk(file.path(), mac_time()) {
+                Ok(path) => session.launcher.set_file(kind, path),
+                Err(problem) => session.launcher.say(problem),
+            }
             session.launcher.show(&window.global::<LauncherState>());
         }
     };

@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use rustapple_core::disk::DiskFormat;
+use rustapple_mac::blank_volume;
 
 use crate::launch::{file_name, is_same_file};
 use crate::profile::DiskChanges;
@@ -19,6 +20,10 @@ pub const CD_DRIVE: usize = 4;
 /// The number of all drives: two for floppy disks, two hard disks and one for
 /// CDs.
 pub const DRIVES: usize = 5;
+
+/// Megabytes of a new hard disk for the Macintosh. Mac OS 8.1 and some programs
+/// fit, and the file can still be saved quickly.
+const NEW_HARD_DISK: usize = 250;
 
 /// Returns the name of a drive, counted from 0 (REQ-UI-005).
 pub fn drive_name(drive: usize) -> String {
@@ -245,6 +250,25 @@ pub fn create_blank_macintosh(path: &Path) -> Result<PathBuf, String> {
     create_file(path, || vec![0; 819_200])
 }
 
+/// Creates the image of an empty hard disk for the Macintosh and returns its
+/// path (REQ-DISK-006, REQ-MAC-026).
+///
+/// It is formatted, because Apple's programs for that only accept Apple's disks.
+/// `seconds` is the time in the way of the Macintosh.
+///
+/// # Errors
+///
+/// Returns an explanation if the file exists or cannot be written.
+pub fn create_hard_disk(path: &Path, seconds: u32) -> Result<PathBuf, String> {
+    let mut path = path.to_owned();
+    if path.extension().is_none() {
+        path.set_extension("hda");
+    }
+    create_file(path, || {
+        blank_volume::create(NEW_HARD_DISK, "Macintosh HD", seconds)
+    })
+}
+
 /// Creates a file with some contents and returns its path (REQ-DISK-006).
 fn create_file(path: PathBuf, contents: impl FnOnce() -> Vec<u8>) -> Result<PathBuf, String> {
     // Some file dialogs create the file or offer to replace one. An existing
@@ -292,6 +316,7 @@ fn replace_file(file: &Path, contents: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::emulator::Emulator;
+    use crate::macintosh::{MacDisk, read_disk};
     use crate::media::read_media;
     use rustapple_core::machine::MachineConfig;
     use rustapple_core::rom::Model;
@@ -387,6 +412,10 @@ mod tests {
             assert_eq!(path, folder.join(created));
             assert_eq!(fs::metadata(path).unwrap().len(), size);
         }
+        let path = create_hard_disk(&folder.join("system"), 0).unwrap();
+        assert_eq!(path, folder.join("system.hda"));
+        assert!(matches!(read_disk(&path), Ok(MacDisk::HardDisk(_))));
+        assert!(create_hard_disk(&path, 0).is_err());
         assert!(create_blank(&folder.join("a.dsk")).is_err());
         assert!(create_blank(Path::new("/no/such/folder/x")).is_err());
         fs::remove_dir_all(folder).unwrap();

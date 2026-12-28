@@ -11,6 +11,8 @@ export struct FileChoice {
     hard-disk: bool,
     cd: bool,
     rom: bool,
+    // Whether an empty one can be made here (REQ-MAC-026).
+    can-create: bool,
     // Whether the present choices have any use for it.
     needed: bool,
 }
@@ -82,5 +84,6 @@ export global LauncherState {
     callback select-hard-disk-slot(slot: int);
     callback choose-file(index: int);
     callback clear-file(index: int);
+    callback create-file(index: int);
     callback select-disk-changes(index: int);
 }

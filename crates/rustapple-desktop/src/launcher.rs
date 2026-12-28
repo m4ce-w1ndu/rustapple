@@ -271,6 +271,12 @@ impl Launcher {
         } = path;
     }
 
+    /// Shows a message, for example why a disk could not be created
+    /// (REQ-UI-013).
+    pub fn say(&mut self, message: String) {
+        self.message = message;
+    }
+
     /// Chooses what happens when a program writes to a disk (REQ-DISK-004,
     /// REQ-UI-013).
     pub fn set_disk_changes(&mut self, index: usize) {
@@ -383,6 +389,7 @@ impl Launcher {
                 FileKind::SystemRom | FileKind::DiskRom | FileKind::MacintoshRom
             ),
             cd: kind == FileKind::MacintoshCd,
+            can_create: matches!(kind, FileKind::MacintoshDisk(_)) && path.as_os_str().is_empty(),
             needed: needed && is_used,
         }
     }

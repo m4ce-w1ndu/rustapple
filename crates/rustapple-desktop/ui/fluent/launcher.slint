@@ -324,6 +324,11 @@ export component Launcher inherits Rectangle {
                                         clicked => { LauncherState.clear-file(index); }
                                     }
 
+                                    if file.can-create: Button {
+                                        text: "New...";
+                                        clicked => { LauncherState.create-file(index); }
+                                    }
+
                                     Button {
                                         text: "Browse...";
                                         clicked => { LauncherState.choose-file(index); }

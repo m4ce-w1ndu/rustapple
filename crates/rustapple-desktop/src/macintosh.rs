@@ -179,7 +179,7 @@ pub fn read_disk(path: &Path) -> Result<MacDisk, String> {
 }
 
 /// Returns the local time as the Macintosh counts it (REQ-MAC-006).
-fn mac_time() -> u32 {
+pub fn mac_time() -> u32 {
     let now = Local::now();
     // The counter starts again in 2040, as on the real machine.
     (now.timestamp() + i64::from(now.offset().local_minus_utc()) + SECONDS_TO_1970) as u32
