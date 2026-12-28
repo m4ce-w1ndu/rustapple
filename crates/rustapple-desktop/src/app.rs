@@ -1186,7 +1186,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // Wayland finds the window's icon through this name, which has to match the
     // installed desktop file. Slint accepts it only once a window exists, and uses
     // it when the window is shown.
-    slint::set_xdg_app_id("rustapple-ii")?;
+    slint::set_xdg_app_id("rustapple")?;
     let state = window.global::<MachineState>();
     state.set_version(env!("CARGO_PKG_VERSION").into());
     state.set_monitors(strings(MONITORS.map(|(_, name)| name)));

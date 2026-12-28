@@ -13,8 +13,8 @@ out=target/package
 sysroot=$(rustc --print sysroot)
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 source_date=$(git log -1 --format=%ct)
-linux=rustapple-ii-$version-linux-x86_64
-windows=rustapple-ii-$version-windows-x86_64
+linux=rustapple-$version-linux-x86_64
+windows=rustapple-$version-windows-x86_64
 
 rm -rf "$out"
 mkdir -p "$out" target/linux target/windows
@@ -78,8 +78,8 @@ done
 
 cp target/linux/release/rustapple-desktop assets/package/README.txt "$out/$linux"
 share=$out/$linux/share
-install -Dm644 assets/rustapple-ii.desktop "$share/applications/rustapple-ii.desktop"
-install -Dm644 assets/logo.svg "$share/icons/hicolor/scalable/apps/rustapple-ii.svg"
+install -Dm644 assets/rustapple.desktop "$share/applications/rustapple.desktop"
+install -Dm644 assets/logo.svg "$share/icons/hicolor/scalable/apps/rustapple.svg"
 
 cp target/windows/x86_64-pc-windows-msvc/release/rustapple-desktop.exe "$out/$windows"
 sed 's/$/\r/' assets/package/README.txt >"$out/$windows/README.txt"

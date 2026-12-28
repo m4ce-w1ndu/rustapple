@@ -3,7 +3,10 @@
 # scripts/system-packages.sh runs nfpm with this file in the folder of the
 # unpacked Linux package. Many of the libraries are only looked up when the
 # program runs, so no tool can find out about them, and they are listed by hand.
-name: rustapple-ii
+name: rustapple
+# The packages of version 0.1.0 had another name and the same files.
+replaces: [rustapple-ii]
+conflicts: [rustapple-ii]
 arch: amd64
 platform: linux
 version: ${VERSION}
@@ -13,8 +16,9 @@ maintainer: m4ce-w1ndu <16584672+m4ce-w1ndu@users.noreply.github.com>
 homepage: https://github.com/m4ce-w1ndu/rustapple
 license: (MIT OR Apache-2.0) AND LicenseRef-Slint-Royalty-free-2.0
 description: |-
-  Apple II emulator with a debugger and a 6502 workspace
-  RustApple II emulates the Apple II, the II Plus and the IIe. It has a BASIC
+  Apple II and Macintosh emulator
+  RustApple emulates the Apple II, the II Plus and the IIe, and the Macintosh
+  Plus, the Macintosh IIci and the Quadra 800. For the Apple II it has a BASIC
   of its own, a debugger, a memory explorer and a workspace for learning 6502
   assembly. Apple's ROMs are not included.
 
@@ -22,30 +26,30 @@ contents:
   - src: rustapple-desktop
     dst: /usr/bin/rustapple-desktop
     file_info: { mode: 0755 }
-  - src: share/applications/rustapple-ii.desktop
-    dst: /usr/share/applications/rustapple-ii.desktop
+  - src: share/applications/rustapple.desktop
+    dst: /usr/share/applications/rustapple.desktop
     file_info: { mode: 0644 }
-  - src: share/icons/hicolor/scalable/apps/rustapple-ii.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/rustapple-ii.svg
+  - src: share/icons/hicolor/scalable/apps/rustapple.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/rustapple.svg
     file_info: { mode: 0644 }
   - src: CHANGELOG.md
-    dst: /usr/share/doc/rustapple-ii/CHANGELOG.md
+    dst: /usr/share/doc/rustapple/CHANGELOG.md
     file_info: { mode: 0644 }
   # Debian looks for licenses in another place than the others.
   - src: /package/copyright
-    dst: /usr/share/doc/rustapple-ii/copyright
+    dst: /usr/share/doc/rustapple/copyright
     packager: deb
     file_info: { mode: 0644 }
   - src: "*LICENSE*"
-    dst: /usr/share/doc/rustapple-ii/
+    dst: /usr/share/doc/rustapple/
     packager: deb
     file_info: { mode: 0644 }
   - src: "*LICENSE*"
-    dst: /usr/share/licenses/rustapple-ii/
+    dst: /usr/share/licenses/rustapple/
     packager: rpm
     file_info: { mode: 0644 }
   - src: "*LICENSE*"
-    dst: /usr/share/licenses/rustapple-ii/
+    dst: /usr/share/licenses/rustapple/
     packager: archlinux
     file_info: { mode: 0644 }
 

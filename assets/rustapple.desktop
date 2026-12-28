@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=RustApple II
-Comment=Apple II emulator
+Name=RustApple
+Comment=Apple II and Macintosh emulator
 Exec=rustapple-desktop %F
-Icon=rustapple-ii
+Icon=rustapple
 Categories=Game;Emulator;
 Terminal=false

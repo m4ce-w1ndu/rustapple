@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=target/package
-content=$out/rustapple-ii-$version-linux-x86_64
+content=$out/rustapple-$version-linux-x86_64
 date=$(stat -c %Y "$content/rustapple-desktop")
 
 for format in deb rpm archlinux; do
@@ -22,5 +22,5 @@ for format in deb rpm archlinux; do
 done
 
 cd "$out"
-sha256sum rustapple-ii[-_]"$version"[-_]*.{tar.gz,zip,deb,rpm,pkg.tar.zst} >SHA256SUMS
+sha256sum rustapple[-_]"$version"[-_]*.{tar.gz,zip,deb,rpm,pkg.tar.zst} >SHA256SUMS
 cat SHA256SUMS

@@ -1,8 +1,9 @@
-RustApple II
-============
+RustApple
+=========
 
-An Apple II emulator with a debugger, a memory explorer and a workspace for
-learning 6502 assembly.
+An emulator for the Apple II, with a debugger, a memory explorer and a workspace
+for learning 6502 assembly, and for the Macintosh Plus, the Macintosh IIci and
+the Quadra 800.
 
 Start rustapple-desktop and press Start to try the built-in BASIC. Nothing has
 to be installed first.
@@ -15,7 +16,10 @@ in this folder, the launcher finds them by itself:
     Linux      ~/.config/rustapple-ii/roms
     Windows    %APPDATA%\rustapple-ii\roms
 
-When a program writes to a disk, RustApple II asks before it changes the image
+For a Macintosh you need the ROM of the model you want. In the same folder, its
+name is macplus.rom, maciici.rom or quadra800.rom.
+
+When a program writes to a disk, RustApple asks before it changes the image
 file. The launcher has a setting for this.
 
 Linux
@@ -35,7 +39,7 @@ ask whether you want to run it.
 Licenses
 --------
 
-RustApple II is available under the MIT license or the Apache License 2.0,
+RustApple is available under the MIT license or the Apache License 2.0,
 whichever you prefer. The user interface is made with Slint (https://slint.dev),
 whose license is in LICENSE-SLINT.md. THIRD-PARTY-LICENSES.html lists everything
 else the program contains.

@@ -13,12 +13,12 @@ The Macintosh part needs a ROM from your own computer. The Macintosh Plus runs S
 Each [release](https://github.com/m4ce-w1ndu/rustapple/releases) has packages for 64-bit Intel and AMD processors. Download the one for your system and install it from the folder it is in:
 
 ```sh
-sudo apt install ./rustapple-ii_*_amd64.deb          # Debian 12, Ubuntu 22.04 or later
-sudo dnf install ./rustapple-ii-*.x86_64.rpm         # Fedora
-sudo pacman -U rustapple-ii-*-x86_64.pkg.tar.zst     # Arch Linux
+sudo apt install ./rustapple_*_amd64.deb          # Debian 12, Ubuntu 22.04 or later
+sudo dnf install ./rustapple-*.x86_64.rpm         # Fedora
+sudo pacman -U rustapple-*-x86_64.pkg.tar.zst     # Arch Linux
 ```
 
-RustApple II then appears in the application menu. For Windows and other Linux systems there are archives. Unpack one and start `rustapple-desktop`. The Linux program needs glibc 2.35 or later. On macOS you have to build the program yourself, and nobody has tried that yet.
+RustApple then appears in the application menu. The packages replace those of version 0.1.0, which were called `rustapple-ii`. For Windows and other Linux systems there are archives. Unpack one and start `rustapple-desktop`. The Linux program needs glibc 2.35 or later. On macOS you have to build the program yourself, and nobody has tried that yet.
 
 ## Building
 
@@ -47,7 +47,7 @@ cargo run --release -p rustapple-desktop -- apple2plus.rom disk2.rom dos33.dsk
 
 Floppy disk images can be `.dsk`, `.do`, `.po` or `.nib` files, and hard disk images `.hdv`, `.po` or `.2mg` files in ProDOS order. Click a drive in the command bar to insert a disk, and the symbol beside its name to eject it. After changing the disk in drive 1, press Restart to start from it.
 
-When a program writes to a disk, a save button appears beside the disk's name. RustApple II asks before it takes away a disk with unsaved changes, and it never changes an image file without your permission. In the launcher you can choose to have changes saved by themselves instead, or to protect all disks. The Media menu creates blank disks, which DOS formats with `INIT HELLO`. Copy-protected tracks can only be saved to a `.nib` image.
+When a program writes to a disk, a save button appears beside the disk's name. RustApple asks before it takes away a disk with unsaved changes, and it never changes an image file without your permission. In the launcher you can choose to have changes saved by themselves instead, or to protect all disks. The Media menu creates blank disks, which DOS formats with `INIT HELLO`. Copy-protected tracks can only be saved to a `.nib` image.
 
 The View menu has the monitor type, the scaling and the dark appearance. The display normally fills the window at the 4:3 proportions of a monitor. Whole-number scaling makes every pixel exactly the same size instead.
 
@@ -59,11 +59,11 @@ Three tools share a drawer at the right edge. The debugger (F6) shows the regist
 
 The Apple II and II Plus have no lowercase letters. Software written for the IIe may show punctuation in their place on those models.
 
-On Wayland, the window's icon comes from an installed desktop file. To see it, copy `assets/rustapple-ii.desktop` to `~/.local/share/applications` and `assets/logo.svg` to `~/.local/share/icons/hicolor/scalable/apps/rustapple-ii.svg`.
+On Wayland, the window's icon comes from an installed desktop file. To see it, copy `assets/rustapple.desktop` to `~/.local/share/applications` and `assets/logo.svg` to `~/.local/share/icons/hicolor/scalable/apps/rustapple.svg`.
 
 ## License
 
-RustApple II is available under the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer. Unless you say otherwise, anything you contribute is offered under both.
+RustApple is available under the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer. Unless you say otherwise, anything you contribute is offered under both.
 
 The desktop program uses Slint under the [Slint Royalty-free License 2.0](https://github.com/slint-ui/slint/blob/master/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md), which asks for the attribution below. Anyone who distributes their own build must follow that license too, or use Slint under one of its other licenses.
 

@@ -14,12 +14,12 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "RustApple II"
+            VALUE "FileDescription", "RustApple"
             VALUE "FileVersion", VERSION_TEXT
             VALUE "InternalName", "rustapple-desktop"
             VALUE "LegalCopyright", "MIT or Apache License 2.0"
             VALUE "OriginalFilename", "rustapple-desktop.exe"
-            VALUE "ProductName", "RustApple II"
+            VALUE "ProductName", "RustApple"
             VALUE "ProductVersion", VERSION_TEXT
         END
     END
