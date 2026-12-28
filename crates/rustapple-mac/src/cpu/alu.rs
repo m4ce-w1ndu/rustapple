@@ -3,8 +3,9 @@
 use super::{Cpu, flag};
 
 /// How many bytes an instruction works on (REQ-MAC-001).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Size {
+    #[default]
     Byte,
     Word,
     Long,

@@ -47,11 +47,11 @@ impl Cpu {
                 };
                 self.enter_fault(bus, vector::ADDRESS_ERROR, address, fault);
             }
-            Exception::Bus(fault) => {
+            Exception::Bus => {
                 // A failed access cannot have changed the state, which only
                 // happens at the end of an instruction.
                 (self.d, self.a, self.sr) = (d, a, sr);
-                self.enter_fault(bus, vector::BUS_ERROR, start, fault);
+                self.enter_fault(bus, vector::BUS_ERROR, start, self.fault);
             }
         }
         false

@@ -6,7 +6,7 @@
 //! for data.
 
 use super::alu::Size;
-use super::paging::{Entry, Paging};
+use super::paging::Paging;
 use super::{Bus, Cpu, Exception, Fault};
 
 /// Bits of an entry in a table, and of the status register.
@@ -145,6 +145,7 @@ impl Paging {
 impl Cpu {
     /// Returns where an address is in the memory of the machine
     /// (REQ-MAC-021).
+    #[inline(never)]
     pub(super) fn translate_040(
         &mut self,
         bus: &mut impl Bus,
@@ -153,51 +154,38 @@ impl Cpu {
         space: u32,
         is_read: bool,
     ) -> Result<u32, Exception> {
-        let page = address >> PAGE_BITS;
-        let (slot, entry) = self.paging.entry(page, space);
-        let is_known = entry.is_valid && entry.page == page && entry.space == space;
-        let offset = address & ((1 << PAGE_BITS) - 1);
-        if is_known && (is_read || entry.can_write) {
-            return Ok(entry.place | offset);
-        }
-        let fault = Exception::Bus(Fault {
+        let fault = Fault {
             address,
             is_read,
             size,
             space,
             is_refused: true,
-        });
+        };
         if space == 7 {
             return Ok(address);
         }
         let (place, can_write) = if let Some(area) = self.paging.area(address, space) {
             let can_write = area & bit::PROTECTED == 0;
             if !can_write && !is_read {
-                return Err(fault);
+                return Err(self.fail(fault));
             }
             (address, can_write)
         } else if self.paging.control & IS_ACTIVE == 0 {
             (address, true)
         } else {
             let found = self.paging.find(bus, address, space, is_read, true);
-            let page = found.map_err(|_| fault)?;
+            let page = found.map_err(|_| self.fail(fault))?;
             let is_refused = page.status & bit::SUPERVISOR != 0 && space & SUPERVISOR == 0;
             let is_protected = page.status & bit::PROTECTED != 0;
             if is_refused || is_protected && !is_read {
-                return Err(fault);
+                return Err(self.fail(fault));
             }
             self.cycles += 8;
             // A page that was not changed yet has to be marked first.
             let is_marked = page.status & bit::MODIFIED != 0;
             (page.place, !is_protected && is_marked)
         };
-        self.paging.entries[slot] = Entry {
-            is_valid: true,
-            space,
-            page,
-            place: place - offset,
-            can_write,
-        };
+        self.paging.remember(address, space, place, can_write);
         Ok(place)
     }
 

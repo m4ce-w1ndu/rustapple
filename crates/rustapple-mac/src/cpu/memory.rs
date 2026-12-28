@@ -46,12 +46,33 @@ impl Cpu {
         if self.has(flag::S) { 5 } else { 1 }
     }
 
+    /// Notes which access has failed (REQ-MAC-015).
+    #[cold]
+    pub(super) fn fail(&mut self, fault: Fault) -> Exception {
+        self.fault = fault;
+        Exception::Bus
+    }
+
     /// Reads the next word of the program (REQ-MAC-015).
+    ///
+    /// Its address is even, so the word is always within one page.
+    #[inline]
     pub(super) fn fetch_extended(&mut self, bus: &mut impl Bus) -> Result<u16, Exception> {
         let space = self.data_space() + 1;
-        let word = self.read_space(bus, self.pc, Size::Word, space)?;
+        self.cycles += 4;
+        let place = self.translate(bus, self.pc, Size::Word, space, true)?;
+        let word = bus.read_word(place);
+        if bus.take_fault() {
+            return Err(self.fail(Fault {
+                address: self.pc,
+                is_read: true,
+                size: Size::Word,
+                space,
+                is_refused: false,
+            }));
+        }
         self.pc = self.pc.wrapping_add(2);
-        Ok(word as u16)
+        Ok(word)
     }
 
     /// Reads a value from a kind of memory (REQ-MAC-015).
@@ -75,7 +96,7 @@ impl Cpu {
             read_physical(bus, place, size)
         };
         if bus.take_fault() {
-            return Err(Exception::Bus(Fault {
+            return Err(self.fail(Fault {
                 address,
                 is_read: true,
                 size,
@@ -111,7 +132,7 @@ impl Cpu {
             write_physical(bus, place, size, value);
         }
         if bus.take_fault() {
-            return Err(Exception::Bus(Fault {
+            return Err(self.fail(Fault {
                 address,
                 is_read: false,
                 size,

@@ -11,6 +11,10 @@ pub(super) const UNKNOWN: Exception = Exception::Refused(vector::LINE_F);
 /// Entries of the cache, which takes the place of the 22 in the real chip.
 const ENTRIES: usize = 512;
 
+/// Bits of an address inside of a page if the control register does not say
+/// otherwise.
+const USUAL_SHIFT: u32 = 12;
+
 /// Bits of an entry in a table.
 mod descriptor {
     pub const KIND: u32 = 0x03;
@@ -34,13 +38,12 @@ mod status {
 /// A translation that was looked up before (REQ-MAC-016).
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Entry {
-    pub is_valid: bool,
-    pub space: u32,
-    /// The number of the page.
-    pub page: u32,
+    /// The number of the page, the space and a bit that says that the entry is
+    /// in use, so that one comparison is enough.
+    key: u32,
     /// Where the page is.
-    pub place: u32,
-    pub can_write: bool,
+    place: u32,
+    can_write: bool,
 }
 
 /// The registers and the cache (REQ-MAC-016).
@@ -56,7 +59,9 @@ pub(super) struct Paging {
     /// Two areas for programs, which only the 68040 has.
     pub program_areas: [u32; 2],
     pub status: u32,
-    pub entries: Box<[Entry; ENTRIES]>,
+    /// How many bits of an address are inside of a page of the cache.
+    shift: u32,
+    entries: Box<[Entry; ENTRIES]>,
 }
 
 impl Default for Paging {
@@ -69,6 +74,7 @@ impl Default for Paging {
             transparent: [0; 2],
             program_areas: [0; 2],
             status: 0,
+            shift: USUAL_SHIFT,
             entries: Box::new([Entry::default(); ENTRIES]),
         }
     }
@@ -95,11 +101,45 @@ impl Paging {
         self.control >> 20 & 0xF
     }
 
-    /// Returns the place in the cache for a page, and what is there
-    /// (REQ-MAC-016, REQ-MAC-021).
-    pub fn entry(&self, page: u32, space: u32) -> (usize, Entry) {
+    /// Returns the place of an address if its page was looked up before and
+    /// allows the access (REQ-MAC-016, REQ-MAC-021).
+    #[inline]
+    fn known(&self, address: u32, space: u32, is_read: bool) -> Option<u32> {
+        let (slot, key) = self.slot(address, space);
+        let entry = &self.entries[slot];
+        let offset = address & ((1 << self.shift) - 1);
+        (entry.key == key && (is_read || entry.can_write)).then_some(entry.place | offset)
+    }
+
+    /// Returns where the cache keeps the page of an address, and how it marks
+    /// that page (REQ-MAC-016, REQ-MAC-021).
+    #[inline]
+    fn slot(&self, address: u32, space: u32) -> (usize, u32) {
+        // Pages have at least 256 bytes, so eight bits are left for the rest.
+        let page = address >> self.shift;
         let slot = (page ^ page >> 9 ^ space << 6) as usize % ENTRIES;
-        (slot, self.entries[slot])
+        (slot, page | space << 24 | 1 << 31)
+    }
+
+    /// Remembers where the page of an address is (REQ-MAC-016, REQ-MAC-021).
+    pub fn remember(&mut self, address: u32, space: u32, place: u32, can_write: bool) {
+        let (slot, key) = self.slot(address, space);
+        self.entries[slot] = Entry {
+            key,
+            place: place >> self.shift << self.shift,
+            can_write,
+        };
+    }
+
+    /// Changes the control register of the 68030 (REQ-MAC-016).
+    fn set_control(&mut self, control: u32) {
+        self.control = control;
+        self.shift = if self.is_active() {
+            self.page_bits().max(8)
+        } else {
+            USUAL_SHIFT
+        };
+        self.clear();
     }
 
     /// Forgets what was looked up (REQ-MAC-016).
@@ -131,6 +171,7 @@ fn read_table(bus: &mut impl Bus, address: u32) -> Option<u32> {
 impl Cpu {
     /// Returns where an address is in the memory of the machine
     /// (REQ-MAC-016).
+    #[inline]
     pub(super) fn translate(
         &mut self,
         bus: &mut impl Bus,
@@ -139,19 +180,31 @@ impl Cpu {
         space: u32,
         is_read: bool,
     ) -> Result<u32, Exception> {
-        if self.model == Model::M68040 {
-            return self.translate_040(bus, address, size, space, is_read);
+        match self.paging.known(address, space, is_read) {
+            Some(place) => Ok(place),
+            None if self.model == Model::M68040 => {
+                self.translate_040(bus, address, size, space, is_read)
+            }
+            None => self.translate_030(bus, address, size, space, is_read),
         }
-        if !self.paging.is_active() || space == 7 {
+    }
+
+    /// Finds the place of an address that is not in the cache (REQ-MAC-016).
+    #[inline(never)]
+    fn translate_030(
+        &mut self,
+        bus: &mut impl Bus,
+        address: u32,
+        size: Size,
+        space: u32,
+        is_read: bool,
+    ) -> Result<u32, Exception> {
+        if space == 7 {
             return Ok(address);
         }
-        let bits = self.paging.page_bits();
-        let page = address >> bits;
-        let (slot, entry) = self.paging.entry(page, space);
-        let is_found = entry.is_valid && entry.page == page && entry.space == space;
-        let offset = address & ((1 << bits) - 1);
-        if is_found && (is_read || entry.can_write) {
-            return Ok(entry.place | offset);
+        if !self.paging.is_active() {
+            self.paging.remember(address, space, address, true);
+            return Ok(address);
         }
         if self.paging.is_transparent(address, space, is_read) {
             return Ok(address);
@@ -161,7 +214,7 @@ impl Cpu {
         let is_reserved = found.status & status::SUPERVISOR != 0 && space & 4 == 0;
         let is_missing = found.status & (status::INVALID | status::BUS_ERROR) != 0;
         if is_missing || is_reserved || is_protected && !is_read {
-            return Err(Exception::Bus(Fault {
+            return Err(self.fail(Fault {
                 address,
                 is_read,
                 size,
@@ -170,14 +223,9 @@ impl Cpu {
             }));
         }
         self.cycles += 16;
-        self.paging.entries[slot] = Entry {
-            is_valid: true,
-            space,
-            page,
-            place: found.place & !((1 << bits) - 1),
-            // A page that was not changed yet has to be marked first.
-            can_write: !is_protected && found.status & status::MODIFIED != 0,
-        };
+        // A page that was not changed yet has to be marked first.
+        let can_write = !is_protected && found.status & status::MODIFIED != 0;
+        self.paging.remember(address, space, found.place, can_write);
         Ok(found.place)
     }
 
@@ -429,15 +477,14 @@ impl Cpu {
                 return self.write(bus, address, Size::Long, self.paging.control);
             }
             let control = self.read(bus, address, Size::Long)?;
-            self.paging.control = control;
-            self.forget(command);
+            self.paging.set_control(control);
             let used = [0, 4, 8, 12, 16, 20]
                 .into_iter()
                 .map(|shift| control >> shift & 0xF)
                 .sum::<u32>();
             // All parts of an address together must have 32 bits.
             if control >> 31 != 0 && used != 32 {
-                self.paging.control &= !(1 << 31);
+                self.paging.set_control(control & !(1 << 31));
                 return Err(Exception::Raised(vector::CONFIGURATION));
             }
             return Ok(());

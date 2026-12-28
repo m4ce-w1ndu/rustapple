@@ -125,8 +125,9 @@ enum Exception {
         is_program: bool,
     },
     /// Nothing answered, or the memory management refused the access. Only the
-    /// 68030 knows this.
-    Bus(Fault),
+    /// 68030 knows this. `Cpu::fault` says more. The error itself stays small,
+    /// because every access to memory returns one or none.
+    Bus,
     /// The instruction cannot be executed. The exception points at it.
     Refused(u32),
     /// The instruction has finished and asks for an exception. The exception
@@ -135,7 +136,7 @@ enum Exception {
 }
 
 /// An access that failed (REQ-MAC-015).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Fault {
     address: u32,
     is_read: bool,
@@ -207,6 +208,8 @@ pub struct Cpu {
     opcode: u16,
     /// Clock cycles of the instruction so far.
     cycles: u32,
+    /// The last access that failed.
+    fault: Fault,
     /// How far the program counter that an address error saves is from `pc`.
     /// The chip fetches ahead, and how far depends on the addressing mode.
     fault_offset: u32,
@@ -365,7 +368,7 @@ impl Cpu {
                 self.enter(bus, vector, self.pc, cycles);
             }
             // The 68000 of the Macintosh waits forever instead.
-            Exception::Bus(_) => {}
+            Exception::Bus => {}
             Exception::Address {
                 address,
                 is_read,
