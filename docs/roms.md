@@ -33,11 +33,16 @@ rustapple-ii/roms/
     disk2.rom     256 byte Disk II boot ROM, optional
     macplus.rom   128K ROM of a Macintosh Plus
     maciici.rom   512K ROM of a Macintosh IIci
+    quadra800.rom 1M ROM of a Quadra 800
 ```
 
 The folder is inside `~/.config` on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows. The program does not create it. To use another folder, set the environment variable `RUSTAPPLE_ROM_DIR` to its path, which then takes the place of the whole path above.
 
 You can also name ROMs on the command line, which skips the launcher, or load another one from the Media menu while the machine runs.
+
+## Starting a Macintosh
+
+Choose the computer in the launcher and then the files for its drives. The Macintosh Plus and the Macintosh IIci start from floppy disks with 400 or 800 KB and from hard disks. The Quadra 800 starts from a hard disk or a CD. Its floppy drive does not work yet.
 
 ## Reaching BASIC
 

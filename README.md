@@ -2,11 +2,11 @@
 
 # RustApple
 
-RustApple brings classic Apple computers back in Rust. Its first part, RustApple II, is ready to use and described below. A second part for Macintosh computers with a 68k processor is being written. With a ROM of your own, a Macintosh Plus or a Macintosh IIci with 256 colours starts System 7.5.5 and older from floppy disks with 400 or 800 KB and from images of SCSI hard disks, with or without a driver of their own.
+RustApple brings classic Apple computers back in Rust. It emulates the Apple II family and three Macintosh computers with a 68k processor, and has a user interface made in Slint. It targets Linux, Windows and macOS, and is laid out so that iOS and Android can follow.
 
-RustApple II is an Apple II emulator written in Rust, with a user interface made in Slint. It targets Linux, Windows and macOS, and is laid out so that iOS and Android can follow.
+The Apple II part, RustApple II, emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with 48 KB to 1 MB of memory, floppy and hard disk controllers, colour graphics, 80 column text and sound. It comes with a BASIC of its own, so it works without any files. With Apple's ROMs it runs their BASIC, DOS 3.3 and ProDOS, and programs can write to disks. A debugger, a memory explorer and a workspace for learning 6502 assembly are built in. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
 
-It emulates the Apple II, the II Plus, the IIe and the enhanced IIe, with 48 KB to 1 MB of memory, floppy and hard disk controllers, colour graphics, 80 column text and sound. It comes with a BASIC of its own, so it works without any files. With Apple's ROMs it runs their BASIC, DOS 3.3 and ProDOS, and programs can write to disks. A debugger, a memory explorer and a workspace for learning 6502 assembly are built in. The [requirements](docs/requirements.md) list what works and what is planned, and the [architecture](docs/architecture.md) explains how the parts fit together.
+The Macintosh part needs a ROM from your own computer. The Macintosh Plus runs System 7 and older, the Macintosh IIci runs System 6 and 7 in 256 colours, and the Quadra 800 with its CD-ROM drive runs System 7.5 up to Mac OS 8.1. This part is younger than the other: some hardware is missing, and nobody has compared it with real machines. The [ROM guide](docs/roms.md) shows how to start one and how to install a system.
 
 ## Installing
 

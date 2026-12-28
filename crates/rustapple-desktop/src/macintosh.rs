@@ -10,6 +10,7 @@ use chrono::Local;
 use rustapple_core::host::AudioOutput;
 use rustapple_mac::adb::Adb;
 use rustapple_mac::bus::MemorySize;
+use rustapple_mac::cd_drive::CdDrive;
 use rustapple_mac::clock::{Clock, SETTINGS};
 use rustapple_mac::cpu::Activity;
 use rustapple_mac::disk::{DISKS, HardDisk};
@@ -18,12 +19,13 @@ use rustapple_mac::iici::{self, Iici, IiciConfig};
 use rustapple_mac::iwm::Iwm;
 use rustapple_mac::keyboard::Keyboard;
 use rustapple_mac::machine::{Machine, MachineConfig};
-use rustapple_mac::rom::{IICI_ROM_SIZE, ROM_SIZE, Rom};
+use rustapple_mac::quadra::{self, Quadra, QuadraConfig};
+use rustapple_mac::rom::{IICI_ROM_SIZE, QUADRA_ROM_SIZE, ROM_SIZE, Rom};
 use rustapple_mac::video::{self, CYCLES_PER_LINE, CYCLES_PER_SECOND, LINES_PER_FRAME};
 use rustapple_mac::volume;
 use slint::platform::Key;
 
-use crate::disks::{DiskHost, DiskStatus, FLOPPY_DRIVES};
+use crate::disks::{CD_DRIVE, DiskHost, DiskStatus, FLOPPY_DRIVES};
 use crate::display::FrameImage;
 use crate::launch::file_name;
 use crate::profile::Computer;
@@ -51,7 +53,7 @@ pub struct MacRom {
 }
 
 /// Reads the ROM of a Macintosh. Its size tells the model (REQ-MAC-003,
-/// REQ-MAC-018, REQ-UI-020).
+/// REQ-MAC-018, REQ-MAC-024, REQ-UI-020).
 ///
 /// # Errors
 ///
@@ -61,19 +63,24 @@ pub fn read_rom(path: &Path) -> Result<MacRom, String> {
     let size = fs::metadata(path)
         .map_err(|error| explain(format!("it could not be read ({error})")))?
         .len();
-    let is_plus = size == ROM_SIZE as u64;
-    if !is_plus && size != IICI_ROM_SIZE as u64 {
-        return Err(explain(format!(
-            "a ROM has {ROM_SIZE} bytes for the Macintosh Plus or {IICI_ROM_SIZE} for \
-             the Macintosh IIci, not {size}"
-        )));
-    }
+    // The size decides before reading, since any file could have been chosen.
+    let computer = match usize::try_from(size) {
+        Ok(ROM_SIZE) => Computer::MacintoshPlus,
+        Ok(IICI_ROM_SIZE) => Computer::MacintoshIici,
+        Ok(QUADRA_ROM_SIZE) => Computer::Quadra800,
+        _ => {
+            return Err(explain(format!(
+                "a ROM has {ROM_SIZE} bytes for the Macintosh Plus, {IICI_ROM_SIZE} for \
+                 the Macintosh IIci or {QUADRA_ROM_SIZE} for the Quadra 800, not {size}"
+            )));
+        }
+    };
     let data =
         fs::read(path).map_err(|error| explain(format!("it could not be read ({error})")))?;
-    let (computer, rom) = if is_plus {
-        (Computer::MacintoshPlus, Rom::from_image(data))
-    } else {
-        (Computer::MacintoshIici, Rom::iici_from_image(data))
+    let rom = match computer {
+        Computer::MacintoshIici => Rom::iici_from_image(data),
+        Computer::Quadra800 => Rom::quadra_from_image(data),
+        _ => Rom::from_image(data),
     };
     let rom = rom.map_err(|error| explain(error.to_string()))?;
     Ok(MacRom { computer, rom })
@@ -87,17 +94,53 @@ const MAX_DISK_SIZE: u64 = 1 << 31;
 const FLOPPY_400: usize = 400 << 10;
 const FLOPPY_800: usize = 800 << 10;
 
-/// A disk for the Macintosh (REQ-MAC-012, REQ-MAC-013).
+/// A disk for the Macintosh (REQ-MAC-012, REQ-MAC-013, REQ-MAC-025).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MacDisk {
     /// A floppy disk.
     Floppy(Floppy),
     /// A hard disk for the SCSI port.
     HardDisk(HardDisk),
+    /// The contents of a CD.
+    Cd(Vec<u8>),
 }
 
-/// Reads the image of a floppy or hard disk (REQ-MAC-012, REQ-MAC-013,
-/// REQ-MAC-014).
+/// Says whether data is a CD (REQ-MAC-025).
+///
+/// Many discs also look like a hard disk, whose driver would then fail. The
+/// size of their blocks or the mark of the usual file system of CDs tells.
+fn is_cd(data: &[u8]) -> bool {
+    let has_large_blocks = data.starts_with(b"ER\x08\x00");
+    let has_mark = data.get(0x8001..0x8006) == Some(b"CD001");
+    (has_large_blocks || has_mark) && CdDrive::accepts(data)
+}
+
+/// Reads the image of a CD, whatever its contents are (REQ-MAC-025).
+///
+/// # Errors
+///
+/// Returns an explanation if the file cannot be used.
+pub fn read_cd(path: &Path) -> Result<MacDisk, String> {
+    let explain = |problem: &str| format!("Cannot use {}: {problem}.", file_name(path));
+    let size = fs::metadata(path)
+        .map_err(|error| explain(&format!("it could not be read ({error})")))?
+        .len();
+    if size > MAX_DISK_SIZE {
+        return Err(explain("it is larger than 2 GB"));
+    }
+    let data =
+        fs::read(path).map_err(|error| explain(&format!("it could not be read ({error})")))?;
+    if CdDrive::accepts(&data) {
+        Ok(MacDisk::Cd(data))
+    } else {
+        Err(explain(
+            "it is not the image of a CD with blocks of 2048 bytes",
+        ))
+    }
+}
+
+/// Reads the image of a floppy disk, a hard disk or a CD (REQ-MAC-012,
+/// REQ-MAC-013, REQ-MAC-014, REQ-MAC-025).
 ///
 /// The names of such files say little, so the size and the contents decide.
 ///
@@ -114,6 +157,9 @@ pub fn read_disk(path: &Path) -> Result<MacDisk, String> {
     // A file that must not be changed behaves like a locked disk.
     let is_protected = metadata.permissions().readonly();
     let data = fs::read(path).map_err(unreadable)?;
+    if is_cd(&data) {
+        return Ok(MacDisk::Cd(data));
+    }
     // Floppy disks have the same file system, so their size counts first.
     let is_floppy = matches!(data.len(), FLOPPY_400 | FLOPPY_800);
     if data.starts_with(b"ER") || !is_floppy && volume::is_volume(&data) {
@@ -123,8 +169,8 @@ pub fn read_disk(path: &Path) -> Result<MacDisk, String> {
     }
     let mut disk = Floppy::from_image(data).map_err(|_| {
         explain(
-            "it is neither a floppy disk with 400 or 800 KB nor a hard disk of a \
-             Macintosh"
+            "it is neither a floppy disk with 400 or 800 KB nor a hard disk or a CD \
+             of a Macintosh"
                 .to_owned(),
         )
     })?;
@@ -144,10 +190,11 @@ fn mac_time() -> u32 {
 enum Hardware {
     Plus(Box<Machine>),
     Iici(Box<Iici>),
+    Quadra(Box<Quadra>),
 }
 
 impl Hardware {
-    /// Turns a machine on (REQ-MAC-004, REQ-MAC-018).
+    /// Turns a machine on (REQ-MAC-004, REQ-MAC-018, REQ-MAC-024).
     ///
     /// A size that the model cannot have becomes its usual one.
     fn new(rom: MacRom, megabytes: usize, sample_rate: u32) -> Self {
@@ -159,6 +206,16 @@ impl Hardware {
                 seconds,
             };
             return Self::Iici(Box::new(Iici::new(config, rom.rom)));
+        }
+        if rom.computer == Computer::Quadra800 {
+            let config = QuadraConfig {
+                megabytes,
+                sample_rate,
+                seconds,
+            };
+            let mut machine = Quadra::new(config, rom.rom);
+            machine.bus.scsi.bus.cd = Some(CdDrive::default());
+            return Self::Quadra(Box::new(machine));
         }
         let config = MachineConfig {
             memory: match megabytes {
@@ -177,6 +234,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => &machine.bus.clock,
             Self::Iici(machine) => &machine.bus.clock,
+            Self::Quadra(machine) => &machine.bus.clock,
         }
     }
 
@@ -185,6 +243,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => &mut machine.bus.clock,
             Self::Iici(machine) => &mut machine.bus.clock,
+            Self::Quadra(machine) => &mut machine.bus.clock,
         }
     }
 
@@ -193,6 +252,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => &machine.bus.iwm,
             Self::Iici(machine) => &machine.bus.iwm,
+            Self::Quadra(machine) => &machine.bus.iwm,
         }
     }
 
@@ -201,6 +261,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => &mut machine.bus.iwm,
             Self::Iici(machine) => &mut machine.bus.iwm,
+            Self::Quadra(machine) => &mut machine.bus.iwm,
         }
     }
 
@@ -209,6 +270,16 @@ impl Hardware {
         match self {
             Self::Plus(machine) => &mut machine.bus.scsi.bus.disks,
             Self::Iici(machine) => &mut machine.bus.scsi.bus.disks,
+            Self::Quadra(machine) => &mut machine.bus.scsi.bus.disks,
+        }
+    }
+
+    /// Returns the CD-ROM drive, if there is one (REQ-MAC-025).
+    fn cd_drive(&mut self) -> &mut Option<CdDrive> {
+        match self {
+            Self::Plus(machine) => &mut machine.bus.scsi.bus.cd,
+            Self::Iici(machine) => &mut machine.bus.scsi.bus.cd,
+            Self::Quadra(machine) => &mut machine.bus.scsi.bus.cd,
         }
     }
 
@@ -217,6 +288,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => &mut machine.bus.keyboard,
             Self::Iici(machine) => &mut machine.bus.adb,
+            Self::Quadra(machine) => &mut machine.bus.adb,
         }
     }
 
@@ -225,6 +297,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => machine.bus.mouse.is_pressed = is_pressed,
             Self::Iici(machine) => machine.bus.adb.change_button(is_pressed),
+            Self::Quadra(machine) => machine.bus.adb.change_button(is_pressed),
         }
     }
 
@@ -233,6 +306,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => machine.bus.point_at(x, y),
             Self::Iici(machine) => machine.point_at(x, y),
+            Self::Quadra(machine) => machine.point_at(x, y),
         }
     }
 
@@ -241,6 +315,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => machine.cpu.activity(),
             Self::Iici(machine) => machine.cpu.activity(),
+            Self::Quadra(machine) => machine.cpu.activity(),
         }
     }
 
@@ -249,6 +324,7 @@ impl Hardware {
         match self {
             Self::Plus(machine) => machine.reset(),
             Self::Iici(machine) => machine.reset(),
+            Self::Quadra(machine) => machine.reset(),
         }
     }
 
@@ -258,6 +334,7 @@ impl Hardware {
         match self {
             Self::Plus(_) => (CYCLES_PER_LINE * LINES_PER_FRAME, CYCLES_PER_SECOND),
             Self::Iici(_) => (iici::CYCLES_PER_PICTURE, iici::CYCLES_PER_SECOND),
+            Self::Quadra(_) => (quadra::CYCLES_PER_PICTURE, quadra::CYCLES_PER_SECOND),
         }
     }
 
@@ -271,6 +348,12 @@ impl Hardware {
                 audio.queue_samples(&machine.sound.take_samples());
             }
             Self::Iici(machine) => {
+                machine.run_frame();
+                let picture = machine.picture();
+                video.show_macintosh(&picture.rgba, picture.width, picture.height);
+                audio.queue_samples(&machine.bus.sound.take_samples());
+            }
+            Self::Quadra(machine) => {
                 machine.run_frame();
                 let picture = machine.picture();
                 video.show_macintosh(&picture.rgba, picture.width, picture.height);
@@ -353,6 +436,7 @@ impl Macintosh {
         match self.machine {
             Hardware::Plus(_) => (video::WIDTH, video::HEIGHT),
             Hardware::Iici(_) => (iici::WIDTH, iici::HEIGHT),
+            Hardware::Quadra(_) => (quadra::WIDTH, quadra::HEIGHT),
         }
     }
 
@@ -407,10 +491,15 @@ impl Macintosh {
     pub fn restart(&mut self) {
         let settings = *self.settings();
         let disks = std::mem::take(self.machine.hard_disks());
+        let mut cd = self.machine.cd_drive().take();
+        if let Some(drive) = &mut cd {
+            drive.reset();
+        }
         let floppies = [0, 1].map(|drive| self.take_floppy(drive));
         *self = Self::new(self.megabytes, self.sample_rate, self.rom.clone());
         self.set_settings(settings);
         *self.machine.hard_disks() = disks;
+        *self.machine.cd_drive() = cd;
         for (drive, floppy) in floppies.into_iter().enumerate() {
             if let Some(floppy) = floppy {
                 self.machine.floppies_mut().drives[drive].insert(floppy);
@@ -426,7 +515,7 @@ impl Macintosh {
     }
 
     /// Puts a disk in a drive and returns the drive's number (REQ-MAC-012,
-    /// REQ-MAC-013).
+    /// REQ-MAC-013, REQ-MAC-025).
     ///
     /// `unit` is 0 or 1 for the first or second drive of its kind.
     ///
@@ -436,6 +525,21 @@ impl Macintosh {
     /// expect a disk to vanish, so only its own programs can eject it.
     pub fn insert(&mut self, disk: MacDisk, unit: usize) -> Result<usize, String> {
         match disk {
+            MacDisk::Floppy(_) if !self.computer().has_floppies() => {
+                Err("The floppy drive of the Quadra 800 cannot be used yet.".to_owned())
+            }
+            MacDisk::Cd(disc) => match self.machine.cd_drive() {
+                None => Err("Only the Quadra 800 has a CD-ROM drive.".to_owned()),
+                Some(drive) if drive.has_disc() => {
+                    Err("Eject the CD in the Macintosh first, for example by \
+                         dragging it to the Trash."
+                        .to_owned())
+                }
+                Some(drive) => {
+                    drive.insert(disc);
+                    Ok(CD_DRIVE)
+                }
+            },
             MacDisk::Floppy(floppy) => {
                 let drive = &mut self.machine.floppies_mut().drives[unit];
                 if drive.disk().is_some() {
@@ -457,6 +561,14 @@ impl Macintosh {
                 Ok(FLOPPY_DRIVES + unit)
             }
         }
+    }
+
+    /// Says whether there is a CD in the drive (REQ-MAC-025).
+    pub fn has_cd(&mut self) -> bool {
+        self.machine
+            .cd_drive()
+            .as_ref()
+            .is_some_and(CdDrive::has_disc)
     }
 
     /// Returns a drive whose disk the Macintosh has ejected (REQ-MAC-012).
@@ -496,7 +608,7 @@ impl Macintosh {
 
     /// Returns a hard disk (REQ-DISK-004, REQ-MAC-013).
     fn hard_disk_mut(&mut self, unit: usize) -> Option<&mut HardDisk> {
-        self.machine.hard_disks()[unit].as_mut()
+        self.machine.hard_disks().get_mut(unit)?.as_mut()
     }
 
     /// Returns the two marks of a disk (REQ-DISK-004).
@@ -576,6 +688,13 @@ impl Macintosh {
 impl DiskHost for Macintosh {
     /// Reads the marks of a disk (REQ-DISK-004, REQ-UI-005).
     fn disk_status(&mut self, drive: usize) -> DiskStatus {
+        if drive == CD_DRIVE {
+            // Nobody can write to a CD.
+            return DiskStatus {
+                is_changed: false,
+                is_protected: true,
+            };
+        }
         self.marks(drive)
             .map(|(is_changed, is_protected)| DiskStatus {
                 is_changed: *is_changed,
@@ -793,6 +912,7 @@ pub(crate) mod tests {
     pub(crate) fn looping_rom(computer: Computer) -> Vec<u8> {
         let (size, start) = match computer {
             Computer::MacintoshIici => (IICI_ROM_SIZE, [0x40, 0x80, 0x00, 0x2A, 0x06, 0x7C]),
+            Computer::Quadra800 => (QUADRA_ROM_SIZE, [0x40, 0x80, 0x00, 0x2A, 0x06, 0x7C]),
             _ => (ROM_SIZE, [0x00, 0x40, 0x00, 0x2A, 0x00, 0x75]),
         };
         let mut data = vec![0; size];
@@ -886,6 +1006,41 @@ pub(crate) mod tests {
         mac.machine.floppies_mut().drives[1].eject();
         mac.remove_ejected(1);
         assert!(mac.disk_contents(1).is_none());
+    }
+
+    /// Checks that a CD goes only into the drive of the Quadra 800, stays there
+    /// through a restart, and is told apart from a hard disk (REQ-MAC-024,
+    /// REQ-MAC-025).
+    #[test]
+    fn quadra_has_a_cd_drive_and_no_floppies() {
+        let mut disc = vec![0; 0x10000];
+        disc[..4].copy_from_slice(b"ER\x02\x00");
+        assert!(!is_cd(&disc));
+        disc[2] = 0x08;
+        assert!(is_cd(&disc));
+        assert!(!is_cd(&disc[..0x1200]));
+        let cd = MacDisk::Cd(disc);
+        assert!(looping_macintosh().insert(cd.clone(), 0).is_err());
+
+        let rom = MacRom {
+            computer: Computer::Quadra800,
+            rom: Rom::quadra_from_image(looping_rom(Computer::Quadra800)).unwrap(),
+        };
+        let mut mac = Macintosh::new(8, 44_100, rom);
+        // A new machine has settings, and a restart keeps them.
+        assert_eq!(&mac.settings()[0x0C..0x10], b"NuMc");
+        assert_eq!(mac.insert(cd.clone(), 0), Ok(CD_DRIVE));
+        assert!(mac.insert(cd, 0).unwrap_err().contains("Trash"));
+        mac.restart();
+        assert!(mac.has_cd());
+        assert!(mac.disk_status(CD_DRIVE).is_protected);
+        assert!(mac.disk_contents(CD_DRIVE).is_none());
+        let floppy = Floppy::from_image(vec![1; 819_200]).unwrap();
+        assert!(mac.insert(MacDisk::Floppy(floppy), 0).is_err());
+        let mut audio = Recorder::default();
+        mac.run_frame(&mut FrameImage::default(), &mut audio);
+        assert_eq!(mac.picture_size(), (640, 480));
+        assert!(audio.0 > 500);
     }
 
     /// Checks that even a very short click is held for some pictures

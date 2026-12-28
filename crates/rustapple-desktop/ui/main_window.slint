@@ -91,7 +91,7 @@ export component MainWindow inherits Window {
 
                 MenuItem {
                     title: "New Blank Disk...";
-                    enabled: !drive.hard-disk;
+                    enabled: !drive.hard-disk && !drive.cd;
                     activated => { MachineState.new-disk(index); }
                 }
 
@@ -107,7 +107,7 @@ export component MainWindow inherits Window {
                     title: "Write Protected";
                     checkable: true;
                     checked: drive.protected;
-                    enabled: drive.disk != "";
+                    enabled: drive.disk != "" && !drive.cd;
                     activated => { MachineState.toggle-protection(index); }
                 }
 

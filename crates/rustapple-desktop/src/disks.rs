@@ -13,11 +13,18 @@ use crate::profile::DiskChanges;
 /// The number of floppy drives, which come first when all drives are counted.
 pub const FLOPPY_DRIVES: usize = 2;
 
-/// The number of all drives: two for floppy disks and two hard disks.
-pub const DRIVES: usize = 4;
+/// The number of the CD-ROM drive, which only a Macintosh has.
+pub const CD_DRIVE: usize = 4;
+
+/// The number of all drives: two for floppy disks, two hard disks and one for
+/// CDs.
+pub const DRIVES: usize = 5;
 
 /// Returns the name of a drive, counted from 0 (REQ-UI-005).
 pub fn drive_name(drive: usize) -> String {
+    if drive == CD_DRIVE {
+        return "CD-ROM drive".to_owned();
+    }
     match drive.checked_sub(FLOPPY_DRIVES) {
         None => format!("Drive {}", drive + 1),
         Some(unit) => format!("Hard disk {}", unit + 1),
@@ -221,7 +228,7 @@ pub fn create_blank(path: &Path) -> Result<PathBuf, String> {
             DiskFormat::DosOrder
         }
     };
-    create_file(path, format.image_size())
+    create_file(path, || vec![0; format.image_size()])
 }
 
 /// Creates the image of a blank disk for the Macintosh with 800 KB and returns
@@ -235,11 +242,11 @@ pub fn create_blank_macintosh(path: &Path) -> Result<PathBuf, String> {
     if path.extension().is_none() {
         path.set_extension("dsk");
     }
-    create_file(path, 819_200)
+    create_file(path, || vec![0; 819_200])
 }
 
-/// Creates a file of zeros and returns its path (REQ-DISK-006).
-fn create_file(path: PathBuf, size: usize) -> Result<PathBuf, String> {
+/// Creates a file with some contents and returns its path (REQ-DISK-006).
+fn create_file(path: PathBuf, contents: impl FnOnce() -> Vec<u8>) -> Result<PathBuf, String> {
     // Some file dialogs create the file or offer to replace one. An existing
     // disk is never erased here, but an empty file may be filled.
     let is_taken = fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 0);
@@ -247,7 +254,7 @@ fn create_file(path: PathBuf, size: usize) -> Result<PathBuf, String> {
         let name = file_name(&path);
         return Err(format!("{name} already exists. Choose another name."));
     }
-    fs::write(&path, vec![0; size])
+    fs::write(&path, contents())
         .map_err(|error| format!("Cannot create {}: {error}.", file_name(&path)))?;
     Ok(path)
 }

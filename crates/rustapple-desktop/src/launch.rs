@@ -10,10 +10,10 @@ use rustapple_core::slots::{CardKind, StartFrom};
 
 use crate::disks::{Disks, FLOPPY_DRIVES};
 use crate::emulator::Emulator;
-use crate::macintosh::{MacDisk, Macintosh, read_disk, read_rom};
+use crate::macintosh::{MacDisk, Macintosh, read_cd, read_disk, read_rom};
 use crate::media::{Media, read_media};
 use crate::profile::{Computer, Profile, StartChoice};
-use crate::rom_folder::{DISK_ROM, IICI_ROM, MACINTOSH_ROM, SYSTEM_ROM};
+use crate::rom_folder::{DISK_ROM, IICI_ROM, MACINTOSH_ROM, QUADRA_ROM, SYSTEM_ROM};
 
 /// A machine that is ready to run, and the files that are in its drives
 /// (REQ-UI-013).
@@ -68,6 +68,7 @@ impl Launch<'_> {
     pub fn macintosh_rom(&self) -> Option<PathBuf> {
         let name = match self.profile.computer {
             Computer::MacintoshIici => IICI_ROM,
+            Computer::Quadra800 => QUADRA_ROM,
             _ => MACINTOSH_ROM,
         };
         self.chosen_or_found(self.profile.macintosh_rom(), name)
@@ -114,13 +115,21 @@ impl Launch<'_> {
             let Some(rom) = self.macintosh_rom() else {
                 let size = match profile.computer {
                     Computer::MacintoshIici => 512,
+                    Computer::Quadra800 => 1024,
                     _ => 128,
                 };
                 let name = profile.computer.usual_name();
                 return Some(format!("Choose the ROM of a {name}, a file of {size} KB."));
             };
-            let pairs = [&profile.macintosh_floppies, &profile.macintosh_disks];
-            return missing_file(std::iter::once(&rom).chain(pairs.into_iter().flatten()))
+            // The files for drives that this model lacks do not matter.
+            let mut pairs = Vec::new();
+            if profile.computer.has_floppies() {
+                pairs.push(&profile.macintosh_floppies);
+            }
+            pairs.push(&profile.macintosh_disks);
+            let cd = profile.computer.has_cd().then_some(&profile.macintosh_cd);
+            let files = pairs.iter().copied().flatten().chain(cd);
+            return missing_file(std::iter::once(&rom).chain(files))
                 .or_else(|| file_used_twice(pairs));
         }
         if profile.start == StartChoice::Basic {
@@ -131,8 +140,8 @@ impl Launch<'_> {
             .into_iter()
             .chain(&profile.floppies)
             .chain(&profile.volumes);
-        let mistake =
-            missing_file(files).or_else(|| file_used_twice([&profile.floppies, &profile.volumes]));
+        let mistake = missing_file(files)
+            .or_else(|| file_used_twice(vec![&profile.floppies, &profile.volumes]));
         if mistake.is_some() {
             return mistake;
         }
@@ -189,15 +198,26 @@ impl Launch<'_> {
                 self.profile.computer.usual_name()
             ));
         }
+        let rom_has_floppies = rom.computer.has_floppies();
         let mut machine = Macintosh::new(self.profile.macintosh_memory(), sample_rate, rom);
         let mut disks = Disks::new(self.profile.disk_changes);
-        let floppies = self.profile.macintosh_floppies.iter().enumerate();
+        let floppies: &[PathBuf] = if rom_has_floppies {
+            &self.profile.macintosh_floppies
+        } else {
+            &[]
+        };
+        let floppies = floppies.iter().enumerate();
         let hard_disks = self.profile.macintosh_disks.iter().enumerate();
         for (unit, path) in floppies.chain(hard_disks) {
             if !path.as_os_str().is_empty() {
                 let drive = machine.insert(read_disk(path)?, unit)?;
                 disks.insert(drive, path.clone(), &mut machine);
             }
+        }
+        let cd = &self.profile.macintosh_cd;
+        if self.profile.computer.has_cd() && !cd.as_os_str().is_empty() {
+            let drive = machine.insert(read_cd(cd)?, 0)?;
+            disks.insert(drive, cd.clone(), &mut machine);
         }
         Ok(Started::Macintosh(Box::new(machine), disks))
     }
@@ -358,6 +378,12 @@ fn macintosh_for_files(files: &[PathBuf], mut profile: Profile) -> Result<Profil
         let (list, count) = match read_disk(path)? {
             MacDisk::Floppy(_) => (&mut profile.macintosh_floppies, &mut floppies),
             MacDisk::HardDisk(_) => (&mut profile.macintosh_disks, &mut hard_disks),
+            MacDisk::Cd(_) => {
+                // Only one of the models has a drive for it.
+                profile.computer = Computer::Quadra800;
+                profile.macintosh_cd.clone_from(path);
+                continue;
+            }
         };
         if let Some(place) = list.get_mut(*count) {
             place.clone_from(path);
@@ -377,7 +403,7 @@ fn missing_file<'a>(files: impl IntoIterator<Item = &'a PathBuf>) -> Option<Stri
 
 /// Names a file that is chosen for both drives of a pair (REQ-DISK-004,
 /// REQ-UI-013).
-fn file_used_twice(pairs: [&[PathBuf; 2]; 2]) -> Option<String> {
+fn file_used_twice(pairs: Vec<&[PathBuf; 2]>) -> Option<String> {
     pairs
         .into_iter()
         .find(|pair| !pair[0].as_os_str().is_empty() && is_same_file(&pair[0], &pair[1]))
@@ -554,6 +580,29 @@ mod tests {
         assert_eq!((mac.megabytes(), mac.picture_size()), (8, (640, 480)));
         assert_eq!(mac.frame_time().as_millis(), 15);
         assert_eq!(profile_for_files(&[rom]).unwrap().computer, mac.computer());
+
+        // The Quadra 800 has a CD-ROM drive and ignores the floppy disks.
+        profile.computer = Computer::Quadra800;
+        assert!(start(&profile).unwrap_err().contains("1024 KB"));
+        fs::write(folder.join(QUADRA_ROM), looping_rom(Computer::Quadra800)).unwrap();
+        profile.macintosh_floppies[0] = folder.join("none");
+        profile.macintosh_cd = folder.join("disc.iso");
+        assert!(
+            start(&profile)
+                .unwrap_err()
+                .contains("disc.iso cannot be found")
+        );
+        let mut disc = vec![0; 0x10000];
+        disc[..4].copy_from_slice(b"ER\x08\x00");
+        fs::write(&profile.macintosh_cd, disc).unwrap();
+        let Ok(Started::Macintosh(mut mac, disks)) = start(&profile) else {
+            panic!("the Quadra 800 should start");
+        };
+        assert!(mac.has_cd());
+        assert_eq!((mac.megabytes(), disks.name(4)), (40, "disc.iso".into()));
+        let from_files = profile_for_files(std::slice::from_ref(&profile.macintosh_cd)).unwrap();
+        assert_eq!(from_files.computer, Computer::Quadra800);
+        profile.macintosh_floppies[0] = PathBuf::new();
         profile.computer = Computer::MacintoshPlus;
 
         profile.macintosh_rom = folder.join("other.bin");

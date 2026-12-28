@@ -24,11 +24,19 @@ pub enum Computer {
     MacintoshPlus,
     /// A Macintosh IIci.
     MacintoshIici,
+    /// A Quadra 800.
+    #[serde(rename = "quadra-800")]
+    Quadra800,
 }
 
 impl Computer {
     /// All computers in the order in which they are offered (REQ-UI-020).
-    pub const ALL: [Self; 3] = [Self::AppleIi, Self::MacintoshPlus, Self::MacintoshIici];
+    pub const ALL: [Self; 4] = [
+        Self::AppleIi,
+        Self::MacintoshPlus,
+        Self::MacintoshIici,
+        Self::Quadra800,
+    ];
 
     /// Returns the name of a new profile (REQ-UI-020).
     pub fn usual_name(self) -> &'static str {
@@ -36,6 +44,7 @@ impl Computer {
             Self::AppleIi => "RustApple BASIC",
             Self::MacintoshPlus => "Macintosh Plus",
             Self::MacintoshIici => "Macintosh IIci",
+            Self::Quadra800 => "Quadra 800",
         }
     }
 
@@ -44,13 +53,25 @@ impl Computer {
         self != Self::AppleIi
     }
 
+    /// Says whether it has floppy drives that can be used (REQ-MAC-012,
+    /// REQ-MAC-024).
+    pub fn has_floppies(self) -> bool {
+        self != Self::Quadra800
+    }
+
+    /// Says whether it has a CD-ROM drive (REQ-MAC-025).
+    pub fn has_cd(self) -> bool {
+        self == Self::Quadra800
+    }
+
     /// Returns the sizes of memory in megabytes that a Macintosh can have
-    /// (REQ-MAC-004, REQ-MAC-018).
+    /// (REQ-MAC-004, REQ-MAC-018, REQ-MAC-024).
     pub fn megabytes(self) -> &'static [usize] {
         match self {
             Self::AppleIi => &[],
             Self::MacintoshPlus => &[1, 2, 4],
             Self::MacintoshIici => &[2, 8, 32, 128],
+            Self::Quadra800 => &[8, 40, 72, 136],
         }
     }
 }
@@ -150,10 +171,16 @@ pub struct Profile {
     pub iici_rom: PathBuf,
     /// Size of the Macintosh IIci's memory in megabytes.
     pub iici_memory: usize,
+    /// The ROM of the Quadra 800.
+    pub quadra_rom: PathBuf,
+    /// Size of the Quadra 800's memory in megabytes.
+    pub quadra_memory: usize,
     /// The disks in the two floppy drives of the Macintosh.
     pub macintosh_floppies: [PathBuf; 2],
     /// The two hard disks of the Macintosh.
     pub macintosh_disks: [PathBuf; 2],
+    /// The disc in the CD-ROM drive of the Macintosh.
+    pub macintosh_cd: PathBuf,
 }
 
 impl Default for Profile {
@@ -177,8 +204,11 @@ impl Default for Profile {
             macintosh_memory: 4,
             iici_rom: PathBuf::new(),
             iici_memory: 8,
+            quadra_rom: PathBuf::new(),
+            quadra_memory: 40,
             macintosh_floppies: Default::default(),
             macintosh_disks: Default::default(),
+            macintosh_cd: PathBuf::new(),
         }
     }
 }
@@ -199,6 +229,7 @@ impl Profile {
     pub fn macintosh_memory(&self) -> usize {
         let (chosen, usual) = match self.computer {
             Computer::MacintoshIici => (self.iici_memory, 8),
+            Computer::Quadra800 => (self.quadra_memory, 40),
             _ => (self.macintosh_memory, 4),
         };
         let is_possible = self.computer.megabytes().contains(&chosen);
@@ -210,6 +241,7 @@ impl Profile {
     pub fn set_macintosh_memory(&mut self, megabytes: usize) {
         *match self.computer {
             Computer::MacintoshIici => &mut self.iici_memory,
+            Computer::Quadra800 => &mut self.quadra_memory,
             _ => &mut self.macintosh_memory,
         } = megabytes;
     }
@@ -218,6 +250,7 @@ impl Profile {
     pub fn macintosh_rom(&self) -> &PathBuf {
         match self.computer {
             Computer::MacintoshIici => &self.iici_rom,
+            Computer::Quadra800 => &self.quadra_rom,
             _ => &self.macintosh_rom,
         }
     }
@@ -226,6 +259,7 @@ impl Profile {
     pub fn macintosh_rom_mut(&mut self) -> &mut PathBuf {
         match self.computer {
             Computer::MacintoshIici => &mut self.iici_rom,
+            Computer::Quadra800 => &mut self.quadra_rom,
             _ => &mut self.macintosh_rom,
         }
     }
@@ -406,5 +440,8 @@ mod tests {
         let profile: Profile =
             toml::from_str("computer = \"macintosh-iici\"\niici_memory = 32").unwrap();
         assert_eq!(profile.macintosh_memory(), 32);
+        let profile: Profile =
+            toml::from_str("computer = \"quadra-800\"\nquadra_memory = 9").unwrap();
+        assert_eq!(profile.macintosh_memory(), 40);
     }
 }

@@ -45,7 +45,9 @@ export component DriveSlot inherits Rectangle {
             width: 18px;
 
             Image {
-                source: root.drive.hard-disk ? @image-url("../icons/hard-disk.svg") : @image-url("../icons/disk.svg");
+                source: root.drive.hard-disk ? @image-url("../icons/hard-disk.svg")
+                    : root.drive.cd ? @image-url("../icons/cd.svg")
+                    : @image-url("../icons/disk.svg");
                 colorize: root.loaded ? Theme.text : Theme.text-faint;
                 width: 18px;
                 height: 18px;

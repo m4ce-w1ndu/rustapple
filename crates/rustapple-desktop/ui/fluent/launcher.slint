@@ -314,6 +314,7 @@ export component Launcher inherits Rectangle {
                                     height: 60px;
                                     icon: file.rom ? @image-url("../icons/chip.svg")
                                         : file.hard-disk ? @image-url("../icons/hard-disk.svg")
+                                        : file.cd ? @image-url("../icons/cd.svg")
                                         : @image-url("../icons/disk.svg");
                                     title: file.title;
                                     note: file.file != "" ? file.file : file.hint;

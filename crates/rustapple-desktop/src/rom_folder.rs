@@ -18,6 +18,9 @@ pub const MACINTOSH_ROM: &str = "macplus.rom";
 /// Name of the Macintosh IIci ROM in the folder.
 pub const IICI_ROM: &str = "maciici.rom";
 
+/// Name of the Quadra 800 ROM in the folder.
+pub const QUADRA_ROM: &str = "quadra800.rom";
+
 /// Returns the folder where the user keeps ROM files (REQ-UI-010).
 ///
 /// This is `rustapple-ii/roms` in the place that the operating system sets

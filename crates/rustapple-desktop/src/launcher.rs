@@ -8,7 +8,7 @@ use slint::{ModelRc, SharedString, VecModel};
 
 use crate::launch::{Launch, Started, file_name};
 use crate::profile::{Computer, DiskChanges, ModelChoice, Profile, ProfileStore, StartChoice};
-use crate::rom_folder::{DISK_ROM, IICI_ROM, MACINTOSH_ROM, SYSTEM_ROM};
+use crate::rom_folder::{DISK_ROM, IICI_ROM, MACINTOSH_ROM, QUADRA_ROM, SYSTEM_ROM};
 use crate::ui::{FileChoice, LauncherState, SlotView};
 
 /// The ways to start in the order of the cards (REQ-UI-013).
@@ -39,11 +39,13 @@ pub enum FileKind {
     MacintoshFloppy(usize),
     /// The hard disk 0 or 1 of the Macintosh.
     MacintoshDisk(usize),
+    /// The CD in the drive of the Macintosh.
+    MacintoshCd,
 }
 
 impl FileKind {
     /// All files (REQ-UI-013).
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::SystemRom,
         Self::DiskRom,
         Self::Floppy(0),
@@ -55,6 +57,7 @@ impl FileKind {
         Self::MacintoshFloppy(1),
         Self::MacintoshDisk(0),
         Self::MacintoshDisk(1),
+        Self::MacintoshCd,
     ];
 
     /// Names the file for the list and the file dialog (REQ-UI-013).
@@ -67,6 +70,7 @@ impl FileKind {
             }
             Self::Volume(unit) | Self::MacintoshDisk(unit) => format!("Hard disk {}", unit + 1),
             Self::MacintoshRom => "Macintosh ROM".to_owned(),
+            Self::MacintoshCd => "CD-ROM".to_owned(),
         }
     }
 }
@@ -263,6 +267,7 @@ impl Launcher {
             FileKind::MacintoshRom => self.draft.macintosh_rom_mut(),
             FileKind::MacintoshFloppy(drive) => &mut self.draft.macintosh_floppies[drive],
             FileKind::MacintoshDisk(unit) => &mut self.draft.macintosh_disks[unit],
+            FileKind::MacintoshCd => &mut self.draft.macintosh_cd,
         } = path;
     }
 
@@ -308,6 +313,7 @@ impl Launcher {
         };
         let (rom_name, rom_hint) = match self.draft.computer {
             Computer::MacintoshIici => (IICI_ROM, "From your own Macintosh IIci, 512 KB"),
+            Computer::Quadra800 => (QUADRA_ROM, "From your own Quadra 800, 1 MB"),
             _ => (MACINTOSH_ROM, "From your own Macintosh Plus, 128 KB"),
         };
         let (path, needed, hint) = match kind {
@@ -346,7 +352,7 @@ impl Launcher {
             ),
             FileKind::MacintoshFloppy(drive) => (
                 &self.draft.macintosh_floppies[drive],
-                true,
+                self.draft.computer.has_floppies(),
                 "An image with 400 or 800 KB".to_owned(),
             ),
             FileKind::MacintoshDisk(unit) => (
@@ -354,11 +360,17 @@ impl Launcher {
                 true,
                 "An image of a disk or of its file system".to_owned(),
             ),
+            FileKind::MacintoshCd => (
+                &self.draft.macintosh_cd,
+                self.draft.computer.has_cd(),
+                "An .iso file, for example of Mac OS 8.1".to_owned(),
+            ),
         };
         let is_used = match kind {
-            FileKind::MacintoshRom | FileKind::MacintoshFloppy(_) | FileKind::MacintoshDisk(_) => {
-                self.is_macintosh()
-            }
+            FileKind::MacintoshRom
+            | FileKind::MacintoshFloppy(_)
+            | FileKind::MacintoshDisk(_)
+            | FileKind::MacintoshCd => self.is_macintosh(),
             _ => !self.is_macintosh() && self.draft.start != StartChoice::Basic,
         };
         FileChoice {
@@ -370,6 +382,7 @@ impl Launcher {
                 kind,
                 FileKind::SystemRom | FileKind::DiskRom | FileKind::MacintoshRom
             ),
+            cd: kind == FileKind::MacintoshCd,
             needed: needed && is_used,
         }
     }
@@ -457,6 +470,7 @@ impl Launcher {
                 Computer::AppleIi => "The II Plus and the IIe, with BASIC built in.",
                 Computer::MacintoshPlus => "Black and white. Runs System 7 and older.",
                 Computer::MacintoshIici => "256 colours. Runs System 6.0.4 to 7.5.5.",
+                Computer::Quadra800 => "Fast, with a CD-ROM drive. Runs System 7.5 to Mac OS 8.1.",
             }
             .into(),
         );
@@ -479,18 +493,27 @@ impl Launcher {
                 (Computer::MacintoshIici, _) => {
                     "Needs 32-bit addressing in the Memory control panel"
                 }
+                (Computer::Quadra800, 8) => "As it was sold. Enough for System 7.5",
+                (Computer::Quadra800, 40) => "Plenty for Mac OS 8.1",
+                (Computer::Quadra800, 72) => "For many programs at the same time",
+                (Computer::Quadra800, _) => "The most that a Quadra 800 can hold",
                 (_, 1) => "As it was sold. Enough for System 6",
                 (_, 2) => "Enough for System 7",
                 _ => "The most that a Macintosh Plus can hold",
             }
             .into(),
         );
-        // The floppy drives come before the hard disks when it starts.
-        let start = self
-            .draft
-            .macintosh_floppies
-            .iter()
+        // The floppy drives come before the hard disks when it starts, and a CD
+        // is used only if no hard disk has a system.
+        let floppies = computer
+            .has_floppies()
+            .then_some(&self.draft.macintosh_floppies);
+        let cd = computer.has_cd().then_some(&self.draft.macintosh_cd);
+        let start = floppies
+            .into_iter()
+            .flatten()
             .chain(&self.draft.macintosh_disks)
+            .chain(cd)
             .find(|path| !path.as_os_str().is_empty())
             .map_or("waits for a disk".to_owned(), |path| {
                 format!("starts {}", file_name(path))
@@ -504,7 +527,12 @@ impl Launcher {
 
 /// Fills in the lists that never change (REQ-UI-013).
 pub fn show_choices(state: &LauncherState<'_>) {
-    state.set_computers(strings(["Apple II", "Macintosh Plus", "Macintosh IIci"]));
+    state.set_computers(strings([
+        "Apple II",
+        "Macintosh Plus",
+        "Macintosh IIci",
+        "Quadra 800",
+    ]));
     state.set_models(strings(
         ModelChoice::ALL.map(|model| model.model().to_string()),
     ));
@@ -618,7 +646,14 @@ mod tests {
         launcher.set_start(1);
         let needed = FileKind::ALL.map(|kind| launcher.file(kind).needed);
         assert_eq!(needed[..6], [false; 6]);
-        assert_eq!(needed[6..], [true; 5]);
+        assert_eq!(needed[6..], [true, true, true, true, true, false]);
+        launcher.set_computer(3);
+        assert_eq!(launcher.draft().name, "Quadra 800");
+        let needed = FileKind::ALL.map(|kind| launcher.file(kind).needed);
+        assert_eq!(needed[6..], [true, false, false, true, true, true]);
+        launcher.set_memory(3);
+        assert_eq!(launcher.draft().quadra_memory, 136);
+        assert_eq!(launcher.draft().macintosh_memory, 1);
         launcher.rename("Mine");
         launcher.set_computer(0);
         assert_eq!(launcher.draft().name, "Mine");

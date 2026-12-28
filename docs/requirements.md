@@ -344,13 +344,13 @@ Status: implemented for up to 256 colours. The system offers no more with the 1 
 
 The Quadra 800 shall be emulated with its memory map, its 68040, its memory controller and its built-in devices.
 
-Status: partial. System 7.5.5 starts from a hard disk and Mac OS 8.1 from its CD. The launcher does not offer this machine yet. The floppy drive, the network and expansion cards are missing, and the sound chip is that of the Macintosh IIci.
+Status: partial. System 7.5.5 starts from a hard disk and Mac OS 8.1 from its CD. The floppy drive, the network and expansion cards are missing, and the sound chip is that of the Macintosh IIci.
 
 ### REQ-MAC-025: CD-ROM drive
 
 Images of data CDs shall be readable through a CD-ROM drive on the SCSI bus, and a machine shall start from them.
 
-Status: partial. The Quadra 800 starts Mac OS 8.1 from its CD. The launcher does not offer the drive yet, and audio tracks are missing.
+Status: partial. The Quadra 800 has the drive and starts Mac OS 8.1 from its CD. Audio tracks are missing.
 
 ### REQ-MAC-026: New hard disks
 
@@ -476,7 +476,7 @@ Status: partial. The Fluent shell exists. The contract that all shells share is 
 
 ### REQ-UI-020: Choice of computer
 
-The launcher shall offer the Apple II, the Macintosh Plus and the Macintosh IIci and show only the settings of the chosen one. Pausing, resetting, restarting, sound and saved machines shall work for all of them. Tools that only know the Apple II shall be switched off while a Macintosh is used.
+The launcher shall offer the Apple II, the Macintosh Plus, the Macintosh IIci and the Quadra 800 and show only the settings of the chosen one. Pausing, resetting, restarting, sound and saved machines shall work for all of them. Tools that only know the Apple II shall be switched off while a Macintosh is used.
 
 Status: implemented.
 

@@ -10,6 +10,8 @@ export struct Drive {
     // The file name of the disk, or empty.
     disk: string,
     hard-disk: bool,
+    // Whether it is for CDs, which are never written (REQ-MAC-025).
+    cd: bool,
     // Whether the disk has changes that are not in its file, and whether
     // programs are kept from writing to it (REQ-DISK-004).
     changed: bool,
@@ -39,7 +41,7 @@ export global MachineState {
     in property <string> memory;
     in property <string> speed;
 
-    // Two floppy drives, then two hard disks, and the floppy drive that is
+    // Two floppy drives, two hard disks, a CD-ROM drive, and the floppy drive that is
     // turning, or -1.
     in property <[Drive]> drives;
     in property <int> active-drive: -1;

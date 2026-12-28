@@ -15,8 +15,8 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, 
 
 use crate::audio::Sound;
 use crate::disks::{
-    DRIVES, DiskHost, DiskStatus, Disks, FLOPPY_DRIVES, create_blank, create_blank_macintosh,
-    drive_name,
+    CD_DRIVE, DRIVES, DiskHost, DiskStatus, Disks, FLOPPY_DRIVES, create_blank,
+    create_blank_macintosh, drive_name,
 };
 use crate::display::FrameImage;
 use crate::emulator::{Emulator, RunState};
@@ -25,7 +25,7 @@ use crate::inspector::parse_address;
 use crate::keyboard::{KeyQueue, translate};
 use crate::launch::{Launched, Started, file_name, profile_for_files};
 use crate::launcher::{FileKind, Launcher, show_choices, strings};
-use crate::macintosh::{Macintosh, read_disk};
+use crate::macintosh::{Macintosh, read_cd, read_disk};
 use crate::media::{Media, read_media};
 use crate::meter::SpeedMeter;
 use crate::pacer::FramePacer;
@@ -62,7 +62,7 @@ const MONITORS: [(Monitor, &str); 4] = [
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// All drives, for actions that concern every disk.
-const ALL_DRIVES: [usize; DRIVES] = [0, 1, 2, 3];
+const ALL_DRIVES: [usize; DRIVES] = [0, 1, 2, 3, CD_DRIVE];
 
 /// What to do once the user has decided about unsaved changes (REQ-DISK-004).
 #[derive(Debug, Clone)]
@@ -199,6 +199,13 @@ impl Session {
         {
             self.ask_first(window, &[drive], Pending::Ejected(drive));
         }
+        // A CD has no changes, so nothing has to be asked when it is ejected.
+        if !self.disks.name(CD_DRIVE).is_empty()
+            && self.macintosh.as_mut().is_some_and(|mac| !mac.has_cd())
+        {
+            self.disks.eject(CD_DRIVE);
+            self.show_drives(window);
+        }
         self.check_disks(window, now);
     }
 
@@ -292,7 +299,8 @@ impl Session {
     /// REQ-UI-004, REQ-UI-010).
     ///
     /// `unit` is 0 or 1 for the first or second drive of the kind that the file
-    /// needs. Nothing changes if the file cannot be used.
+    /// needs. For a Macintosh it is the number of any drive. Nothing changes if
+    /// the file cannot be used.
     fn request_load(&mut self, window: &MainWindow, path: PathBuf, unit: usize) {
         if self.macintosh.is_some() {
             let message = self.insert_macintosh_disk(&path, unit);
@@ -325,9 +333,16 @@ impl Session {
             let (name, other) = (file_name(path), drive_name(other));
             return Err(format!("{name} is already in {other}."));
         }
-        let drive = mac.insert(read_disk(path)?, unit)?;
+        let disk = if unit == CD_DRIVE {
+            read_cd(path)?
+        } else {
+            read_disk(path)?
+        };
+        let drive = mac.insert(disk, unit % FLOPPY_DRIVES)?;
         self.disks.insert(drive, path.to_owned(), mac.as_mut());
-        Ok(if drive < FLOPPY_DRIVES {
+        Ok(if drive == CD_DRIVE {
+            "CD inserted.".to_owned()
+        } else if drive < FLOPPY_DRIVES {
             format!("Disk inserted in drive {}.", drive + 1)
         } else {
             "The hard disk is found the next time the Macintosh starts.".to_owned()
@@ -590,7 +605,9 @@ impl Session {
                 Started::AppleII(launched) => (*launched, None),
                 Started::Macintosh(mut mac, disks) => {
                     self.parameters = ParameterMemory::open(mac.computer());
-                    mac.set_settings(self.parameters.settings());
+                    if let Some(settings) = self.parameters.settings() {
+                        mac.set_settings(settings);
+                    }
                     let idle = Launched {
                         emulator: idle_emulator(sample_rate),
                         disks,
@@ -766,10 +783,11 @@ impl Session {
     /// Shows what is in the drives (REQ-DISK-004, REQ-UI-005).
     fn show_drives(&mut self, window: &MainWindow) {
         self.disk_status = self.drive_status();
-        let is_macintosh = self.macintosh.is_some();
+        let computer = self.macintosh.as_ref().map(|mac| mac.computer());
         let slots = self.emulator.machine().bus.slots();
         let drives = ALL_DRIVES.map(|drive| {
-            let hard_disk = drive >= FLOPPY_DRIVES;
+            let cd = drive == CD_DRIVE;
+            let hard_disk = drive >= FLOPPY_DRIVES && !cd;
             let card = if hard_disk {
                 CardKind::HardDisk
             } else {
@@ -779,8 +797,13 @@ impl Session {
                 name: drive_name(drive).into(),
                 disk: self.disks.name(drive).into(),
                 hard_disk,
-                connected: is_macintosh || slots.slot_of(card).is_some(),
-                can_eject: !is_macintosh,
+                cd,
+                connected: match computer {
+                    Some(computer) if cd => computer.has_cd(),
+                    Some(computer) => hard_disk || computer.has_floppies(),
+                    None => !cd && slots.slot_of(card).is_some(),
+                },
+                can_eject: computer.is_none(),
                 changed: self.disk_status[drive].is_changed,
                 protected: self.disk_status[drive].is_protected,
             }
@@ -1074,7 +1097,8 @@ fn choose_launcher_file(kind: FileKind, window: Weak<MainWindow>, session: Rc<Re
         | FileKind::DiskRom
         | FileKind::MacintoshRom
         | FileKind::MacintoshFloppy(_)
-        | FileKind::MacintoshDisk(_) => dialog,
+        | FileKind::MacintoshDisk(_)
+        | FileKind::MacintoshCd => dialog,
         FileKind::Floppy(_) => dialog.add_filter("Disk images", &DISK_EXTENSIONS),
         FileKind::Volume(_) => dialog.add_filter("Hard disk images", &VOLUME_EXTENSIONS),
     };
@@ -1179,8 +1203,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 AsyncFileDialog::new().set_title(format!("Insert a disk in {}", drive_name(drive)));
             // Images for the Macintosh have many extensions, or none.
             if session.borrow().macintosh.is_some() {
-                let unit = drive % FLOPPY_DRIVES;
-                choose_file(dialog, window.clone(), Rc::clone(&session), unit);
+                choose_file(dialog, window.clone(), Rc::clone(&session), drive);
                 return;
             }
             let (dialog, unit) = match drive.checked_sub(FLOPPY_DRIVES) {

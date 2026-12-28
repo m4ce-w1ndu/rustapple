@@ -32,6 +32,7 @@ impl ParameterMemory {
         };
         let name = match computer {
             Computer::MacintoshIici => "maciici-settings.bin",
+            Computer::Quadra800 => "quadra800-settings.bin",
             _ => "macplus-settings.bin",
         };
         Self::at(folder.map(|folder| folder.join(name)).as_deref())
@@ -50,9 +51,11 @@ impl ParameterMemory {
         }
     }
 
-    /// Returns the settings for a machine that is switched on (REQ-MAC-006).
-    pub fn settings(&self) -> [u8; SETTINGS] {
-        self.saved
+    /// Returns the settings for a machine that is switched on, or nothing if none
+    /// were saved. Then the machine keeps those that it has when it is new
+    /// (REQ-MAC-006, REQ-MAC-024).
+    pub fn settings(&self) -> Option<[u8; SETTINGS]> {
+        (self.saved != [0; SETTINGS]).then_some(self.saved)
     }
 
     /// Saves the settings if they have changed (REQ-MAC-006).
@@ -90,11 +93,14 @@ mod tests {
         let folder = env::temp_dir().join(format!("rustapple-settings-{}", std::process::id()));
         let file = folder.join("settings.bin");
         let mut memory = ParameterMemory::at(Some(&file));
-        assert_eq!(memory.settings(), [0; SETTINGS]);
+        assert_eq!(memory.settings(), None);
         memory.save(&[5; SETTINGS]).unwrap();
-        assert_eq!(ParameterMemory::at(Some(&file)).settings(), [5; SETTINGS]);
+        assert_eq!(
+            ParameterMemory::at(Some(&file)).settings(),
+            Some([5; SETTINGS])
+        );
         fs::write(&file, [1, 2, 3]).unwrap();
-        assert_eq!(ParameterMemory::at(Some(&file)).settings(), [0; SETTINGS]);
+        assert_eq!(ParameterMemory::at(Some(&file)).settings(), None);
         fs::remove_dir_all(folder).unwrap();
     }
 }
