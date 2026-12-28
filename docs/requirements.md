@@ -358,6 +358,12 @@ The user shall be able to create an empty hard disk that a Macintosh can use at 
 
 Status: implemented with a size of 250 MB.
 
+### REQ-MAC-027: Recompiler for the 68k processors
+
+Frequently used code of the later processors shall be translated to code of the host, so that demanding programs run faster than an interpreter allows.
+
+Status: planned. The first step is to keep decoded instructions in blocks, which stays within safe Rust and is needed in any case. After that, Cranelift shall compile only the blocks that run often. It lives in a crate of its own, because it needs unsafe code, and the interpreter remains for systems that forbid generated code, such as iOS. Compiled code has to stop at the exact instruction when an access to memory fails, notice when a program changes its own code, and reach memory quickly through the translation of addresses. It shall pass the same comparisons as the interpreter.
+
 ## User interface
 
 ### REQ-UI-001: Slint window
