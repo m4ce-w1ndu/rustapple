@@ -90,6 +90,14 @@ impl Rom {
     pub fn read(&self, address: u32) -> u8 {
         self.0[address as usize % self.0.len()]
     }
+
+    /// Returns several bytes at once, unless they cross the end (REQ-MAC-003,
+    /// REQ-MAC-018).
+    pub fn read_some<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
+        // The size is a power of two, which `from_image` has checked.
+        let start = address as usize & (self.0.len() - 1);
+        self.0[start..].first_chunk().copied()
+    }
 }
 
 /// Adds up all words behind the checksum itself (REQ-MAC-003).

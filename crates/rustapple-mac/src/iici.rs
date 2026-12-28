@@ -138,13 +138,21 @@ pub struct IiciBus {
     has_fault: bool,
     /// Cycles that the processor has waited for devices.
     waited: u32,
+    /// Cycles that the devices have not been told about yet.
+    pending: u32,
 }
+
+/// Cycles that the devices may lag behind the processor. They catch up at the
+/// latest when the program uses one of them, so only an interrupt can be late by
+/// this little.
+const LARGEST_LAG: u32 = 64;
 
 impl IiciBus {
     /// Connects the parts of a machine (REQ-MAC-018).
     fn new(rom: Rom, config: IiciConfig) -> Self {
         let mut bus = Self {
-            ram: vec![0; config.megabytes << 20],
+            // Finding an address depends on a power of two.
+            ram: vec![0; config.megabytes.next_power_of_two() << 20],
             rom,
             has_overlay: true,
             via: Via::new(),
@@ -160,6 +168,7 @@ impl IiciBus {
             floppy_time: Divider::default(),
             has_fault: false,
             waited: 0,
+            pending: 0,
         };
         bus.follow_ports();
         bus
@@ -180,6 +189,48 @@ impl IiciBus {
     /// Returns the memory (REQ-MAINT-002).
     pub fn ram(&self) -> &[u8] {
         &self.ram
+    }
+
+    /// Notes that time has passed, and tells the devices now and then
+    /// (REQ-MAC-018).
+    fn pass(&mut self, cycles: u32) {
+        self.pending += cycles;
+        if self.pending >= LARGEST_LAG {
+            self.catch_up();
+        }
+    }
+
+    /// Lets the devices catch up with the processor (REQ-MAC-018).
+    fn catch_up(&mut self) {
+        let cycles = std::mem::take(&mut self.pending);
+        if cycles != 0 {
+            self.advance(cycles);
+        }
+    }
+
+    /// Reads several bytes at once if they are in memory or in the ROM
+    /// (REQ-MAC-018).
+    fn read_some<const N: usize>(&mut self, address: u32) -> Option<[u8; N]> {
+        match self.region(address) {
+            Region::Ram(index) => self.ram[index..].first_chunk().copied(),
+            Region::Rom(place) => {
+                self.has_overlay &= address >> 28 == 0;
+                self.rom.read_some(place)
+            }
+            _ => None,
+        }
+    }
+
+    /// Writes several bytes at once if they are in memory, and says whether that
+    /// was possible (REQ-MAC-018).
+    fn write_some<const N: usize>(&mut self, address: u32, bytes: [u8; N]) -> bool {
+        if let Region::Ram(index) = self.region(address)
+            && let Some(place) = self.ram[index..].first_chunk_mut()
+        {
+            *place = bytes;
+            return true;
+        }
+        false
     }
 
     /// Lets time pass for the devices (REQ-MAC-018).
@@ -221,10 +272,11 @@ impl IiciBus {
         match address >> 28 {
             0 if self.has_overlay => Region::Rom(address),
             0..=3 if address < 2 * BANK_WINDOW => {
-                // Both banks have the same size and repeat in their windows.
+                // Both banks have the same size, a power of two, and repeat in
+                // their windows.
                 let half = self.ram.len() / 2;
                 let bank = (address / BANK_WINDOW) as usize;
-                Region::Ram(bank * half + address as usize % half)
+                Region::Ram(bank * half + (address as usize & (half - 1)))
             }
             4 => Region::Rom(address),
             5 => match address >> 13 & 0x1F {
@@ -246,6 +298,7 @@ impl IiciBus {
 
     /// Reads a register of a device (REQ-MAC-018).
     fn read_device(&mut self, region: Region, address: u32) -> u8 {
+        self.catch_up();
         match region {
             Region::Via => {
                 self.waited += ADAPTER_WAIT;
@@ -289,10 +342,8 @@ impl Bus for IiciBus {
 
     /// Reads a word (REQ-MAC-018).
     fn read_word(&mut self, address: u32) -> u16 {
-        if let Region::Ram(index) = self.region(address)
-            && let Some(bytes) = self.ram[index..].first_chunk()
-        {
-            return u16::from_be_bytes(*bytes);
+        if let Some(bytes) = self.read_some(address) {
+            return u16::from_be_bytes(bytes);
         }
         u16::from_be_bytes([
             self.read_byte(address),
@@ -302,10 +353,8 @@ impl Bus for IiciBus {
 
     /// Reads a long word (REQ-MAC-018).
     fn read_long(&mut self, address: u32) -> u32 {
-        if let Region::Ram(index) = self.region(address)
-            && let Some(bytes) = self.ram[index..].first_chunk()
-        {
-            return u32::from_be_bytes(*bytes);
+        if let Some(bytes) = self.read_some(address) {
+            return u32::from_be_bytes(bytes);
         }
         let high = u32::from(self.read_word(address));
         high << 16 | u32::from(self.read_word(address.wrapping_add(2)))
@@ -313,7 +362,11 @@ impl Bus for IiciBus {
 
     /// Writes a byte to memory or a device (REQ-MAC-018).
     fn write_byte(&mut self, address: u32, value: u8) {
-        match self.region(address) {
+        let region = self.region(address);
+        if !matches!(region, Region::Ram(_) | Region::Rom(_)) {
+            self.catch_up();
+        }
+        match region {
             Region::Ram(index) => self.ram[index] = value,
             Region::Rom(_) => {}
             Region::Via => {
@@ -347,8 +400,19 @@ impl Bus for IiciBus {
 
     /// Writes a word (REQ-MAC-018).
     fn write_word(&mut self, address: u32, value: u16) {
+        if self.write_some(address, value.to_be_bytes()) {
+            return;
+        }
         for (byte, offset) in value.to_be_bytes().into_iter().zip(0..) {
             self.write_byte(address.wrapping_add(offset), byte);
+        }
+    }
+
+    /// Writes a long word (REQ-MAC-018).
+    fn write_long(&mut self, address: u32, value: u32) {
+        if !self.write_some(address, value.to_be_bytes()) {
+            self.write_word(address, (value >> 16) as u16);
+            self.write_word(address.wrapping_add(2), value as u16);
         }
     }
 
@@ -461,7 +525,7 @@ impl Iici {
     /// (REQ-MAC-018). Returns whether a picture was finished.
     pub fn step(&mut self) -> bool {
         let cycles = self.cpu.step(&mut self.bus) + std::mem::take(&mut self.bus.waited);
-        self.bus.advance(cycles);
+        self.bus.pass(cycles);
         self.second_cycles += cycles;
         if self.second_cycles >= CYCLES_PER_SECOND {
             self.second_cycles -= CYCLES_PER_SECOND;
