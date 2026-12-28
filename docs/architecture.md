@@ -71,7 +71,7 @@ The processor is an interpreter: it reads, decodes and executes one instruction 
 
 Some programs measure time by reading the interface adapter, whose clock is much slower than the processor. Each such access therefore costs additional cycles, without which the start chime would be too short (REQ-MAC-018, REQ-MAC-020).
 
-The ROM ignores a hard disk without a driver. For images that hold only a file system, the `volume` module therefore puts a few blocks in front, among them a driver written for this project in `driver/driver.s`. These blocks exist only in memory and are never saved (REQ-MAC-014).
+The ROM ignores a hard disk without a driver. For images that hold only a file system, the `volume` module therefore puts a few blocks in front, among them a driver written for this project in `driver/driver.s`. These blocks exist only in memory and are never saved (REQ-MAC-014). The module `blank_volume` writes an empty file system, which the launcher uses for new hard disks (REQ-MAC-026).
 
 Both kinds of machine implement `DiskHost`, through which `Disks` finds changed disks and saves them. That way the rules for saving exist only once (REQ-DISK-004). Unlike the Apple II, the Macintosh ejects disks by itself. Such a disk waits in its drive until its changes are saved or given up.
 

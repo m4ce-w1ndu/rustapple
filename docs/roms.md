@@ -44,7 +44,7 @@ You can also name ROMs on the command line, which skips the launcher, or load an
 
 Choose the computer in the launcher and then the files for its drives. The Macintosh Plus and the Macintosh IIci start from floppy disks with 400 or 800 KB and from hard disks. The Quadra 800 starts from a hard disk or a CD. Its floppy drive does not work yet.
 
-To install Mac OS 8.1, choose the Quadra 800 and the image of the CD, press New beside Hard disk 1 to create an empty disk, and start. Without a system on the hard disk, the ROM looks for one there for about twenty seconds before it uses the CD. The new disk appears on the desktop, ready for the installer.
+To install Mac OS 8.1, choose the Quadra 800 and the image of the CD, press New beside Hard disk 1 to create an empty disk, and start. Without a system on the hard disk, the ROM looks for one there for about twenty seconds before it uses the CD. The new disk appears on the desktop, and the installer accepts it. A complete installation has not been tested yet.
 
 ## Reaching BASIC
 

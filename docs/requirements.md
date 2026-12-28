@@ -344,7 +344,7 @@ Status: implemented for up to 256 colours. The system offers no more with the 1 
 
 The Quadra 800 shall be emulated with its memory map, its 68040, its memory controller and its built-in devices.
 
-Status: partial. System 7.5.5 starts from a hard disk and Mac OS 8.1 from its CD. The floppy drive, the network and expansion cards are missing, and the sound chip is that of the Macintosh IIci.
+Status: partial. System 7.5.5 starts from a hard disk and Mac OS 8.1 from its CD. A complete installation of Mac OS 8.1 has not been tested. The floppy drive, the network and expansion cards are missing, and the sound chip is that of the Macintosh IIci.
 
 ### REQ-MAC-025: CD-ROM drive
 
