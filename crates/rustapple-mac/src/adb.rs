@@ -93,8 +93,9 @@ pub struct Adb {
     written: u8,
     /// The command that is being carried out.
     command: u8,
-    /// The last question for new data, which the chip repeats by itself.
-    question: u8,
+    /// The last question for new data, which the chip repeats by itself. Before
+    /// the first one, it leaves the program alone.
+    question: Option<u8>,
     /// Bytes on the way to the program.
     answer: VecDeque<u8>,
     /// Bytes from the program for a device.
@@ -129,7 +130,7 @@ impl Default for Adb {
             state: state::IDLE,
             written: 0,
             command: 0,
-            question: 0x3C,
+            question: None,
             answer: VecDeque::new(),
             received: Vec::new(),
             is_calling: false,
@@ -210,6 +211,7 @@ impl Adb {
         if self.state != state::IDLE || self.is_announced {
             return None;
         }
+        let question = self.question?;
         self.question_ticks += ticks;
         if self.question_ticks < TICKS_PER_QUESTION {
             return None;
@@ -220,8 +222,8 @@ impl Adb {
             if !self.has_news() {
                 return None;
             }
-            self.command = self.question;
-            self.answer = self.talk(self.question);
+            self.command = question;
+            self.answer = self.talk(question);
         }
         self.is_announced = true;
         if self.answer.is_empty() {
@@ -267,11 +269,12 @@ impl Adb {
             // A reset, which brings the usual addresses back.
             let new = Self::default();
             (self.keyboard, self.mouse) = (new.keyboard, new.mouse);
+            self.question = None;
             return VecDeque::new();
         }
         if command & 0x0C == 0x0C {
             if command & 3 == 0 {
-                self.question = command;
+                self.question = Some(command);
             }
             return self.talk(command);
         }
@@ -417,5 +420,16 @@ mod tests {
         adb.set_state(state::IDLE);
         assert_eq!(ask(&mut adb, 0x3F), []);
         assert_eq!(ask(&mut adb, 0x9F), [0x69, 0x01]);
+    }
+
+    /// Checks that a key waits until the program has asked for the first time
+    /// (REQ-MAC-019).
+    #[test]
+    fn keys_wait_for_the_first_question() {
+        let mut bus = Adb::default();
+        bus.change_key(0x08, true);
+        assert!(bus.advance(TICKS_PER_QUESTION, false).is_none());
+        bus.question = Some(0x2C);
+        assert!(bus.advance(TICKS_PER_QUESTION, false).is_some());
     }
 }
