@@ -122,7 +122,7 @@ fn is_simplified(opcode: u16, command: u16, control: u32, status: u32) -> bool {
 }
 
 /// Runs all cases of a kind (REQ-MAC-015, REQ-MAC-017).
-fn compare(kind: &str) {
+fn compare(kind: &str, model: Model) {
     let folder = PathBuf::from(env::var_os("RUSTAPPLE_TEST_68030").expect("a folder"));
     let cases = fs::read(folder.join(kind).with_extension("cases")).unwrap();
     let results = fs::read(folder.join(kind).with_extension("results")).unwrap();
@@ -142,7 +142,7 @@ fn compare(kind: &str) {
             has_fault: false,
             has_missed: false,
         };
-        let mut cpu = Cpu::new(Model::M68030);
+        let mut cpu = Cpu::new(model);
         for index in 0..8 {
             cpu.d[index] = long(state, index * 4);
             cpu.a[index] = long(state, 32 + index * 4);
@@ -251,12 +251,14 @@ fn compare(kind: &str) {
 #[test]
 #[ignore = "needs external test files"]
 fn integer_instructions_match() {
-    compare("integer");
+    compare("integer", Model::M68030);
+    compare("integer", Model::M68040);
 }
 
 /// Checks the instructions of the coprocessor (REQ-MAC-017).
 #[test]
 #[ignore = "needs external test files"]
 fn float_instructions_match() {
-    compare("float");
+    compare("float", Model::M68030);
+    compare("float", Model::M68040);
 }

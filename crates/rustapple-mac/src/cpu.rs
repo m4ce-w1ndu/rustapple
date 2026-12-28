@@ -13,6 +13,7 @@ mod frame;
 mod memory;
 mod operand;
 mod paging;
+mod paging040;
 
 use alu::Size;
 use coprocessor::Coprocessor;
@@ -141,9 +142,11 @@ struct Fault {
     size: Size,
     /// The kind of memory: user or supervisor, program or data.
     space: u32,
+    /// Whether the memory management refused the access, and not the machine.
+    is_refused: bool,
 }
 
-/// The kinds of processors (REQ-MAC-001, REQ-MAC-015).
+/// The kinds of processors (REQ-MAC-001, REQ-MAC-015, REQ-MAC-021).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Model {
     /// The 68000 of the first Macintosh computers.
@@ -152,6 +155,9 @@ pub enum Model {
     /// The 68030, which adds instructions, memory management and access to odd
     /// addresses.
     M68030,
+    /// The 68040, which has the coprocessor inside and a simpler memory
+    /// management.
+    M68040,
 }
 
 /// What the processor is doing (REQ-MAC-002).

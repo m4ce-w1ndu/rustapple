@@ -2,7 +2,7 @@
 
 use super::alu::Size;
 use super::operand::{Operand, allow};
-use super::{Bus, Cpu, Exception, flag, vector};
+use super::{Bus, Cpu, Exception, Model, flag, vector};
 
 /// The answer to an instruction that does not exist.
 const ILLEGAL: Result<(), Exception> = Err(Exception::Refused(vector::ILLEGAL));
@@ -434,33 +434,77 @@ impl Cpu {
         Ok(())
     }
 
+    /// MOVE16: moves the sixteen bytes of a line (REQ-MAC-021).
+    pub(super) fn move_line(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
+        let register = self.low_register();
+        let form = self.opcode >> 3 & 7;
+        let own = self.a[register];
+        let (source, target, other) = match form {
+            4 if self.opcode & 0x01C0 == 0 => {
+                let other = usize::from(self.fetch(bus)? >> 12 & 7);
+                (own, self.a[other], Some(other))
+            }
+            0 | 2 => (own, self.fetch_long(bus)?, None),
+            1 | 3 => (self.fetch_long(bus)?, own, None),
+            _ => return Err(Exception::Refused(vector::LINE_F)),
+        };
+        let mut line = [0; 4];
+        for (word, place) in line.iter_mut().zip((source & !15..).step_by(4)) {
+            *word = self.read(bus, place, Size::Long)?;
+        }
+        for (word, place) in line.into_iter().zip((target & !15..).step_by(4)) {
+            self.write(bus, place, Size::Long, word)?;
+        }
+        if form != 2 && form != 3 {
+            self.a[register] = own.wrapping_add(16);
+        }
+        if let Some(other) = other.filter(|other| *other != register) {
+            self.a[other] = target.wrapping_add(16);
+        }
+        Ok(())
+    }
+
     /// MOVEC: moves the registers that control the processor (REQ-MAC-015).
     pub(super) fn move_control(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
         self.need_supervisor()?;
         let extension = self.fetch(bus)?;
         let register = usize::from(extension >> 12);
         let value = self.any_register(register);
-        let bits = match extension & 0x0FFF {
+        let number = extension & 0x0FFF;
+        let is_040 = self.model == Model::M68040;
+        let is_store = self.opcode & 1 != 0;
+        if is_040 && let Some(place) = self.paging_register(number) {
+            if !is_store {
+                let value = *place;
+                self.set_any_register(register, value);
+            } else {
+                *place = value;
+                self.forget_pages();
+            }
+            return Ok(());
+        }
+        let bits = match number {
             0x000 | 0x001 => 7,
             // Emptying the caches happens at once, so those bits read as zero.
+            0x002 if is_040 => 0x8000_8000,
             0x002 => 0x3313,
             _ => u32::MAX,
         };
         let is_master = self.has(flag::M);
-        let place = match extension & 0x0FFF {
+        let place = match number {
             0x000 => &mut self.sfc,
             0x001 => &mut self.dfc,
             0x002 => &mut self.cacr,
             0x800 => &mut self.other_sp,
             0x801 => &mut self.vbr,
-            0x802 => &mut self.caar,
+            0x802 if !is_040 => &mut self.caar,
             0x803 if is_master => &mut self.a[7],
             0x803 => &mut self.third_sp,
             0x804 if is_master => &mut self.third_sp,
             0x804 => &mut self.a[7],
             _ => return ILLEGAL,
         };
-        if self.opcode & 1 == 0 {
+        if !is_store {
             let value = *place;
             self.set_any_register(register, value);
         } else {

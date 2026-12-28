@@ -63,6 +63,8 @@ The floppy disk controller is in three layers. `Iwm` has the switches that progr
 
 `Iici` is the second machine. It has the same processor type as the 68030, whose `Cpu` translates addresses in `paging.rs` before they reach the bus, and it shares the interface adapter, the clock, the serial ports and the disk controllers with the Macintosh Plus. `Adb` replaces the keyboard and the mouse, `SoundChip` replaces the sound buffer, and `VideoController` collects the interrupts and says how many bits a pixel has. The picture lies at the start of the first bank of memory, and `Palette` gives it its colours. An address where no device answers makes `take_fault` return true, which the processor turns into an exception. The ROM finds empty slots that way (REQ-MAC-018).
 
+The hard disks and the conversation on their bus are in `disk.rs`, apart from the controller in `scsi.rs`, so that a machine with another controller can use the same disks (REQ-MAC-013). `Model::M68040` selects the third processor. It shares the instructions with the 68030, and `paging040.rs` holds its simpler tables (REQ-MAC-021).
+
 Some programs measure time by reading the interface adapter, whose clock is much slower than the processor. Each such access therefore costs additional cycles, without which the start chime would be too short (REQ-MAC-018, REQ-MAC-020).
 
 The ROM ignores a hard disk without a driver. For images that hold only a file system, the `volume` module therefore puts a few blocks in front, among them a driver written for this project in `driver/driver.s`. These blocks exist only in memory and are never saved (REQ-MAC-014).

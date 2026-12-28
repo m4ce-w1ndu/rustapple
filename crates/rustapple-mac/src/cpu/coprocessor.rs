@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use super::alu::Size;
 use super::float::{Calculator, Direction, Float, Rounding, constant, event};
 use super::operand::{Operand, allow};
-use super::{Bus, Cpu, Exception, vector};
+use super::{Bus, Cpu, Exception, Model, vector};
 
 /// The answer to an instruction that does not exist.
 const UNKNOWN: Exception = Exception::Refused(vector::LINE_F);
@@ -18,6 +18,20 @@ mod result {
     pub const ZERO: u32 = 1 << 26;
     pub const NEGATIVE: u32 = 1 << 27;
     pub const ALL: u32 = 0x0F00_0000;
+}
+
+/// Splits an operation of the 68040 whose result always has 24 or 53 bits into
+/// the usual operation and these bits (REQ-MAC-021).
+fn with_precision(operation: u16) -> (u16, Option<u32>) {
+    if operation < 0x40 {
+        return (operation, None);
+    }
+    let usual = match operation & !0x44 {
+        0x01 => 0x04,
+        usual => usual,
+    };
+    let bits = if operation & 0x04 != 0 { 53 } else { 24 };
+    (usual, Some(bits))
 }
 
 /// The event that a comparison with something that is no number causes.
@@ -146,7 +160,9 @@ impl Coprocessor {
     /// Returns nothing if the operation does not exist.
     fn calculate(&mut self, operation: u16, value: Float, register: usize) -> Option<u32> {
         let old = self.numbers[register];
+        let (operation, bits) = with_precision(operation);
         let mut own = self.calculator();
+        own.rounding.bits = bits.unwrap_or(own.rounding.bits);
         let calculator = &mut own;
         // The two operations for short numbers ignore the lower bits.
         let cut = |value: Float| {
@@ -319,8 +335,16 @@ impl Cpu {
     pub(super) fn group_coprocessor(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
         match self.opcode >> 9 & 7 {
             _ if !self.is_extended() => return Err(UNKNOWN),
-            0 => return self.group_paging(bus),
             1 => {}
+            2 if self.model == Model::M68040 => {
+                if self.opcode & 0x0100 != 0 {
+                    return self.group_paging_040(bus);
+                }
+                // The instructions for the caches, which have no effect.
+                return self.need_supervisor();
+            }
+            3 if self.model == Model::M68040 => return self.move_line(bus),
+            0 if self.model == Model::M68030 => return self.group_paging(bus),
             _ => return Err(UNKNOWN),
         }
         let start = self.pc.wrapping_sub(2);
@@ -405,6 +429,22 @@ impl Cpu {
         }
     }
 
+    /// Carries out an operation if this processor has it (REQ-MAC-017,
+    /// REQ-MAC-021).
+    ///
+    /// The real 68040 leaves sines and other functions to the system. Here it
+    /// calculates them itself.
+    fn float_calculate(&mut self, command: u16, value: Float, register: usize) -> Option<u32> {
+        let operation = command & 0x7F;
+        let is_known = match operation {
+            0x00..=0x3F => true,
+            0x40 | 0x41 | 0x44 | 0x45 | 0x58 | 0x5A | 0x5C | 0x5E => self.model == Model::M68040,
+            0x60 | 0x62..=0x64 | 0x66..=0x68 | 0x6C => self.model == Model::M68040,
+            _ => false,
+        };
+        is_known.then(|| self.float.calculate(operation, value, register))?
+    }
+
     /// The instructions that calculate or move numbers (REQ-MAC-017).
     fn float_general(&mut self, bus: &mut impl Bus, start: u32) -> Result<(), Exception> {
         let command = self.fetch(bus)?;
@@ -414,7 +454,7 @@ impl Cpu {
         let events = match command >> 13 {
             0 => {
                 let value = self.float.numbers[usize::from(command >> 10 & 7)];
-                self.float.calculate(command & 0x7F, value, register)
+                self.float_calculate(command, value, register)
             }
             2 if command >> 10 & 7 == 7 => {
                 let mut calculator = self.float.calculator();
@@ -425,7 +465,7 @@ impl Cpu {
             }
             2 => {
                 let value = self.load_float(bus, command >> 10 & 7)?;
-                self.float.calculate(command & 0x7F, value, register)
+                self.float_calculate(command, value, register)
             }
             3 => Some(self.store_float(bus, command)?),
             4 | 5 => return self.move_float_control(bus, command),
@@ -640,6 +680,10 @@ impl Cpu {
             let address = self.float_address(bus, 4)?;
             return self.write(bus, address, Size::Long, 0);
         }
+        if self.model == Model::M68040 {
+            let address = self.float_address(bus, 4)?;
+            return self.write(bus, address, Size::Long, 0x4100_0000);
+        }
         // The frame of an idle 68882, whose unit for the bus waits as well.
         let mut words = [0; 15];
         words[0] = 0x1F38_0000;
@@ -704,6 +748,30 @@ mod tests {
             float.calculate(operation, Float::from_integer(b), 0);
             assert_eq!(float.numbers[0], Float::from_integer(rest), "{a} {b}");
             assert_eq!(float.status >> 16 & 0xFF, quotient, "{a} {b}");
+        }
+    }
+
+    /// Checks the operations of the 68040 with their own precision
+    /// (REQ-MAC-021).
+    #[test]
+    fn precision_can_be_fixed() {
+        let mut float = Coprocessor::default();
+        let three = Float::from_integer(3);
+        for (operation, usual, control) in [
+            (0x60, 0x20, 0x40),
+            (0x64, 0x20, 0x80),
+            (0x41, 0x04, 0x40),
+            (0x45, 0x04, 0x80),
+            (0x5E, 0x1A, 0x80),
+            (0x6C, 0x28, 0x80),
+        ] {
+            let mut run = |operation, control| {
+                float.control = control;
+                float.numbers[0] = Float::from_integer(1);
+                float.calculate(operation, three, 0);
+                float.numbers[0]
+            };
+            assert_eq!(run(operation, 0), run(usual, control), "{operation:X}");
         }
     }
 

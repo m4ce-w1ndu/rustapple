@@ -3,10 +3,10 @@
 
 use super::alu::Size;
 use super::operand::{Operand, allow};
-use super::{Bus, Cpu, Exception, Fault, vector};
+use super::{Bus, Cpu, Exception, Fault, Model, vector};
 
 /// The answer to an instruction that does not exist.
-const UNKNOWN: Exception = Exception::Refused(vector::LINE_F);
+pub(super) const UNKNOWN: Exception = Exception::Refused(vector::LINE_F);
 
 /// Entries of the cache, which takes the place of the 22 in the real chip.
 const ENTRIES: usize = 512;
@@ -33,27 +33,30 @@ mod status {
 
 /// A translation that was looked up before (REQ-MAC-016).
 #[derive(Debug, Clone, Copy, Default)]
-struct Entry {
-    is_valid: bool,
-    space: u32,
+pub(super) struct Entry {
+    pub is_valid: bool,
+    pub space: u32,
     /// The number of the page.
-    page: u32,
+    pub page: u32,
     /// Where the page is.
-    place: u32,
-    can_write: bool,
+    pub place: u32,
+    pub can_write: bool,
 }
 
 /// The registers and the cache (REQ-MAC-016).
 #[derive(Debug, Clone)]
 pub(super) struct Paging {
-    control: u32,
-    /// The roots of the tables, for everything and for the supervisor.
-    user_root: [u32; 2],
-    supervisor_root: [u32; 2],
-    /// Two areas that are not translated.
-    transparent: [u32; 2],
-    status: u16,
-    entries: Box<[Entry; ENTRIES]>,
+    pub control: u32,
+    /// The roots of the tables, for everything and for the supervisor. The
+    /// 68040 has only the second half of each.
+    pub user_root: [u32; 2],
+    pub supervisor_root: [u32; 2],
+    /// Two areas that are not translated. On the 68040, they are for data.
+    pub transparent: [u32; 2],
+    /// Two areas for programs, which only the 68040 has.
+    pub program_areas: [u32; 2],
+    pub status: u32,
+    pub entries: Box<[Entry; ENTRIES]>,
 }
 
 impl Default for Paging {
@@ -64,6 +67,7 @@ impl Default for Paging {
             user_root: [0; 2],
             supervisor_root: [0; 2],
             transparent: [0; 2],
+            program_areas: [0; 2],
             status: 0,
             entries: Box::new([Entry::default(); ENTRIES]),
         }
@@ -91,8 +95,15 @@ impl Paging {
         self.control >> 20 & 0xF
     }
 
+    /// Returns the place in the cache for a page, and what is there
+    /// (REQ-MAC-016, REQ-MAC-021).
+    pub fn entry(&self, page: u32, space: u32) -> (usize, Entry) {
+        let slot = (page ^ page >> 9 ^ space << 6) as usize % ENTRIES;
+        (slot, self.entries[slot])
+    }
+
     /// Forgets what was looked up (REQ-MAC-016).
-    fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.entries.fill(Entry::default());
     }
 
@@ -128,13 +139,15 @@ impl Cpu {
         space: u32,
         is_read: bool,
     ) -> Result<u32, Exception> {
+        if self.model == Model::M68040 {
+            return self.translate_040(bus, address, size, space, is_read);
+        }
         if !self.paging.is_active() || space == 7 {
             return Ok(address);
         }
         let bits = self.paging.page_bits();
         let page = address >> bits;
-        let slot = (page ^ page >> 9 ^ space << 6) as usize % ENTRIES;
-        let entry = self.paging.entries[slot];
+        let (slot, entry) = self.paging.entry(page, space);
         let is_found = entry.is_valid && entry.page == page && entry.space == space;
         let offset = address & ((1 << bits) - 1);
         if is_found && (is_read || entry.can_write) {
@@ -153,6 +166,7 @@ impl Cpu {
                 is_read,
                 size,
                 space,
+                is_refused: true,
             }));
         }
         self.cycles += 16;
@@ -171,6 +185,9 @@ impl Cpu {
     /// effect on the program (REQ-MAC-016).
     pub fn place_of(&mut self, bus: &mut impl Bus, address: u32) -> Option<u32> {
         const SPACE: u32 = 5;
+        if self.model == Model::M68040 {
+            return self.place_of_040(bus, address, SPACE);
+        }
         if !self.paging.is_active() || self.paging.is_transparent(address, SPACE, true) {
             return Some(address);
         }
@@ -375,10 +392,10 @@ impl Cpu {
             3 => {
                 let address = self.paging_address(bus)?;
                 if command & 0x0200 != 0 {
-                    let value = u32::from(self.paging.status);
+                    let value = self.paging.status;
                     self.write(bus, address, Size::Word, value)
                 } else {
-                    self.paging.status = self.read(bus, address, Size::Word)? as u16;
+                    self.paging.status = self.read(bus, address, Size::Word)?;
                     Ok(())
                 }
             }
@@ -488,12 +505,12 @@ impl Cpu {
         let is_read = command & 0x0200 != 0;
         let levels = command >> 10 & 7;
         if levels == 0 && self.paging.is_transparent(address, space, is_read) {
-            self.paging.status = status::TRANSPARENT;
+            self.paging.status = u32::from(status::TRANSPARENT);
             return Ok(());
         }
         let limit = if levels == 0 { 7 } else { levels };
         let found = self.look_up(bus, address, space, true, limit, false);
-        self.paging.status = found.status;
+        self.paging.status = u32::from(found.status);
         if levels == 0 {
             // The cache does not know the number of levels.
             self.paging.status &= !7;

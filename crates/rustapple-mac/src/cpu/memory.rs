@@ -80,6 +80,7 @@ impl Cpu {
                 is_read: true,
                 size,
                 space,
+                is_refused: false,
             }));
         }
         Ok(value)
@@ -115,6 +116,7 @@ impl Cpu {
                 is_read: false,
                 size,
                 space,
+                is_refused: false,
             }));
         }
         Ok(())

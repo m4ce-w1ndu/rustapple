@@ -2,7 +2,7 @@
 //! stack than those of the 68000 (REQ-MAC-015).
 
 use super::alu::Size;
-use super::{Activity, Bus, Cpu, Exception, Fault, flag, vector};
+use super::{Activity, Bus, Cpu, Exception, Fault, Model, flag, vector};
 
 impl Cpu {
     /// Executes the next instruction and handles what goes wrong
@@ -19,7 +19,8 @@ impl Cpu {
             self.dispatch(bus)
         });
         // Most work is done in half the cycles of the 68000.
-        self.cycles = (self.cycles / 2).max(2);
+        let speed = if self.model == Model::M68040 { 4 } else { 2 };
+        self.cycles = (self.cycles / speed).max(4 / speed);
         let Err(exception) = result else {
             return true;
         };
@@ -33,12 +34,16 @@ impl Cpu {
                 );
                 self.enter_frame(bus, vector, self.pc, is_own.then_some(start));
             }
+            Exception::Address { address, .. } if self.model == Model::M68040 => {
+                self.enter_frame(bus, vector::ADDRESS_ERROR, start, Some(address & !1));
+            }
             Exception::Address { address, .. } => {
                 let fault = Fault {
                     address,
                     is_read: true,
                     size: Size::Word,
                     space: self.data_space() + 1,
+                    is_refused: false,
                 };
                 self.enter_fault(bus, vector::ADDRESS_ERROR, address, fault);
             }
@@ -101,6 +106,9 @@ impl Cpu {
     /// Saves the state after a failed access and continues at a vector
     /// (REQ-MAC-015).
     fn enter_fault(&mut self, bus: &mut impl Bus, vector: u32, pc: u32, fault: Fault) {
+        if self.model == Model::M68040 {
+            return self.enter_fault_040(bus, vector, pc, fault);
+        }
         let sr = self.enter_supervisor();
         let is_program = fault.space & 3 == 2;
         let size = match fault.size {
@@ -119,6 +127,31 @@ impl Cpu {
         words[3] = 0xB000 | (vector * 4) as u16;
         words[5] = kind | fault.space as u16;
         for index in [8, 18] {
+            words[index] = (fault.address >> 16) as u16;
+            words[index + 1] = fault.address as u16;
+        }
+        self.push_frame(bus, &words, pc);
+        self.jump_to_vector(bus, vector);
+    }
+
+    /// Saves the state of a 68040 after a failed access (REQ-MAC-021).
+    ///
+    /// The real chip can leave up to three writes to the handler. Here none are
+    /// open, because the whole instruction is repeated.
+    fn enter_fault_040(&mut self, bus: &mut impl Bus, vector: u32, pc: u32, fault: Fault) {
+        let sr = self.enter_supervisor();
+        let size = match fault.size {
+            Size::Byte => 0x20,
+            Size::Word => 0x40,
+            Size::Long => 0x00,
+        };
+        // Whether the memory management refused the access or nobody answered.
+        let is_missing = if fault.is_refused { 0x0400 } else { 0 };
+        let mut words = [0; 30];
+        words[0] = sr;
+        words[3] = 0x7000 | (vector * 4) as u16;
+        words[6] = is_missing | u16::from(fault.is_read) << 8 | size | fault.space as u16;
+        for index in [4, 10] {
             words[index] = (fault.address >> 16) as u16;
             words[index + 1] = fault.address as u16;
         }
@@ -170,7 +203,9 @@ impl Cpu {
             let kind = self.read(bus, frame.wrapping_add(6), Size::Word)? >> 12;
             let bytes = match kind {
                 0 | 1 => 8,
-                2 => 12,
+                2 | 3 => 12,
+                4 => 16,
+                7 if self.model == Model::M68040 => 60,
                 9 => 20,
                 0xA => 32,
                 0xB => 92,

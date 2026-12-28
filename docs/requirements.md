@@ -322,6 +322,12 @@ The sound chip of the later computers shall play its two queues and its four wav
 
 Status: implemented. The start chime of the ROM and the beep of the system have the right pitch and length, but they were compared with no real machine.
 
+### REQ-MAC-021: The 68040
+
+The processor of the Quadra computers shall be emulated with its own memory management, its exception frames, the instruction that moves lines of sixteen bytes, and the operations for real numbers with fixed precision.
+
+Status: partial. It agrees with another implementation wherever it shares instructions with the 68030. No machine uses it yet. It calculates sines and similar functions itself, which the real chip leaves to the system, and its caches have no effect.
+
 ## User interface
 
 ### REQ-UI-001: Slint window
