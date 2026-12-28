@@ -82,6 +82,15 @@ impl Via {
         self.flags |= interrupts;
     }
 
+    /// Lets flags follow the level of a line (REQ-MAC-024).
+    pub fn follow(&mut self, interrupts: u8, is_active: bool) {
+        if is_active {
+            self.flags |= interrupts;
+        } else {
+            self.flags &= !interrupts;
+        }
+    }
+
     /// Says whether the chip asks for an interrupt (REQ-MAC-005).
     pub fn is_interrupting(&self) -> bool {
         self.flags & self.enabled & 0x7F != 0

@@ -326,7 +326,7 @@ Status: implemented. The start chime of the ROM and the beep of the system have 
 
 The processor of the Quadra computers shall be emulated with its own memory management, its exception frames, the instruction that moves lines of sixteen bytes, and the operations for real numbers with fixed precision.
 
-Status: partial. It agrees with another implementation wherever it shares instructions with the 68030. No machine uses it yet. It calculates sines and similar functions itself, which the real chip leaves to the system, and its caches have no effect.
+Status: partial. It agrees with another implementation wherever it shares instructions with the 68030. The Quadra 800 uses it. It calculates sines and similar functions itself, which the real chip leaves to the system, and its caches have no effect.
 
 ### REQ-MAC-022: SCSI controller of the Quadra computers
 
@@ -340,11 +340,17 @@ The built-in picture shall be drawn from the memory of its own chip, with 640 by
 
 Status: partial. Pictures with up to 256 colours are drawn. Those with thousands or millions of colours stay black.
 
+### REQ-MAC-024: Quadra 800
+
+The Quadra 800 shall be emulated with its memory map, its 68040, its memory controller and its built-in devices.
+
+Status: partial. System 7.5.5 starts from a hard disk and Mac OS 8.1 from its CD. The launcher does not offer this machine yet. The floppy drive, the network and expansion cards are missing, and the sound chip is that of the Macintosh IIci.
+
 ### REQ-MAC-025: CD-ROM drive
 
 Images of data CDs shall be readable through a CD-ROM drive on the SCSI bus, and a machine shall start from them.
 
-Status: partial. No machine uses the drive yet, and audio tracks are missing.
+Status: partial. The Quadra 800 starts Mac OS 8.1 from its CD. The launcher does not offer the drive yet, and audio tracks are missing.
 
 ## User interface
 

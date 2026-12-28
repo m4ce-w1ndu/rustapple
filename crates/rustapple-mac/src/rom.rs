@@ -15,6 +15,9 @@ pub const IICI_ROM_SIZE: usize = 0x8_0000;
 /// The version that the ROM of the Macintosh IIci gives itself.
 const IICI_VERSION: u16 = 0x067C;
 
+/// The size of the Quadra 800 ROM.
+pub const QUADRA_ROM_SIZE: usize = 0x10_0000;
+
 /// Why a file cannot be used as a ROM (REQ-MAC-003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RomError {
@@ -68,6 +71,16 @@ impl Rom {
     /// Returns an error if the size, the sum or the version is wrong.
     pub fn iici_from_image(data: Vec<u8>) -> Result<Self, RomError> {
         Self::check(data, IICI_ROM_SIZE, IICI_VERSION)
+    }
+
+    /// Checks the ROM of a Quadra 800, which gives itself the same version as
+    /// that of the Macintosh IIci (REQ-MAC-003, REQ-MAC-024).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the size, the sum or the version is wrong.
+    pub fn quadra_from_image(data: Vec<u8>) -> Result<Self, RomError> {
+        Self::check(data, QUADRA_ROM_SIZE, IICI_VERSION)
     }
 
     /// Checks the size, the sum and the version of a ROM (REQ-MAC-003).
@@ -126,6 +139,14 @@ pub(crate) fn test_rom(program: &[u16]) -> Rom {
 pub(crate) fn iici_test_rom(program: &[u16]) -> Rom {
     let start = [0x40, 0x80, 0x00, 0x2A];
     Rom::iici_from_image(test_image(IICI_ROM_SIZE, start, IICI_VERSION, program)).unwrap()
+}
+
+/// Builds a ROM of the Quadra 800, where the program starts at `$4080002A`
+/// (REQ-MAINT-002).
+#[cfg(test)]
+pub(crate) fn quadra_test_rom(program: &[u16]) -> Rom {
+    let start = [0x40, 0x80, 0x00, 0x2A];
+    Rom::quadra_from_image(test_image(QUADRA_ROM_SIZE, start, IICI_VERSION, program)).unwrap()
 }
 
 /// Puts a program into a ROM image with the right sum (REQ-MAINT-002).

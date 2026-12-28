@@ -23,6 +23,7 @@ pub mod keyboard;
 pub mod machine;
 pub mod mouse;
 pub mod palette;
+pub mod quadra;
 pub mod rom;
 pub mod scsi;
 pub mod scsi96;

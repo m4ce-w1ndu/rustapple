@@ -65,6 +65,8 @@ The floppy disk controller is in three layers. `Iwm` has the switches that progr
 
 The hard disks and the conversation on their bus are in `disk.rs`, apart from the controller in `scsi.rs`, so that a machine with another controller can use the same disks (REQ-MAC-013). `Model::M68040` selects the third processor. It shares the instructions with the 68030, and `paging040.rs` holds its simpler tables (REQ-MAC-021).
 
+`Quadra` is the third machine and uses the 68040. `Scsi96` connects the disks of `disk.rs` to its bus, and `Dafb` holds the memory and the registers of the picture. The program places the banks of memory itself, so `memory_region` looks for the bank that begins closest below an address (REQ-MAC-022, REQ-MAC-023, REQ-MAC-024). `CdDrive` is a device beside the hard disks. It answers each command with a value that says what follows, and `DiskBus` leads the conversation (REQ-MAC-025).
+
 The processor is an interpreter: it reads, decodes and executes one instruction after the other, and translates nothing to code of the host. Three things keep it fast. Every access asks a cache for the place of its page and looks at the tables only if it is missing there. An error is only a small value, and `Cpu` keeps its details. The devices of the Macintosh IIci lag behind by at most 64 cycles and catch up before the program uses one of them (REQ-MAC-016, REQ-MAC-018).
 
 Some programs measure time by reading the interface adapter, whose clock is much slower than the processor. Each such access therefore costs additional cycles, without which the start chime would be too short (REQ-MAC-018, REQ-MAC-020).
